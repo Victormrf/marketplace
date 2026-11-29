@@ -36,6 +36,7 @@ const checkoutController_1 = require("./controllers/checkoutController");
 const refundController_1 = require("./controllers/refundController");
 const requestLogging_1 = require("./middlewares/requestLogging");
 const logger_1 = require("./utils/logger");
+const productDetailCache_1 = require("./cache/productDetailCache");
 const metrics_1 = require("./observability/metrics");
 const postgresMetrics_1 = require("./observability/postgresMetrics");
 const health_1 = require("./observability/health");
@@ -106,6 +107,7 @@ function shutdown() {
         }
         yield postgresCollector.stop();
         yield (0, tracing_1.stopTracing)();
+        yield productDetailCache_1.productDetailCacheRuntime.close();
         yield db_1.default.$disconnect();
         logger_1.logger.info("server.stopped");
         process.exit(0);

@@ -10,6 +10,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ProductService = exports.ProductForbiddenError = void 0;
+const productDetailCache_1 = require("../cache/productDetailCache");
 const tracing_1 = require("../observability/tracing");
 const client_1 = require("@prisma/client");
 const productRepository_1 = require("../repositories/productRepository");
@@ -80,13 +81,13 @@ function rejectUnknownFields(input) {
         throw new customErrors_1.ValidationError(`Unsupported product field: ${unknown}`);
 }
 class ProductService {
-    constructor(repository = productRepository_1.productRepository) {
+    constructor(repository = productRepository_1.productRepository, cache = productDetailCache_1.productDetailCache) {
         this.repository = repository;
+        this.cache = cache;
     }
-    toReadDto(product, ratings) {
-        var _a, _b, _c, _d, _e;
-        const onHandQuantity = (_b = (_a = product.inventory) === null || _a === void 0 ? void 0 : _a.onHandQuantity) !== null && _b !== void 0 ? _b : 0;
-        const reservedQuantity = (_d = (_c = product.inventory) === null || _c === void 0 ? void 0 : _c.reservedQuantity) !== null && _d !== void 0 ? _d : 0;
+    // Built field by field so no Prisma field (such as inventory) leaks into the cache.
+    toShowcase(product, ratings) {
+        var _a;
         return {
             id: product.id,
             sellerId: product.sellerId,
@@ -98,13 +99,31 @@ class ProductService {
             currency: "BRL",
             category: product.category,
             image: product.image,
+            averageRating: (_a = ratings.get(product.id)) !== null && _a !== void 0 ? _a : null,
+        };
+    }
+    toReadDto(showcase, inventory) {
+        var _a, _b;
+        const onHandQuantity = (_a = inventory === null || inventory === void 0 ? void 0 : inventory.onHandQuantity) !== null && _a !== void 0 ? _a : 0;
+        const reservedQuantity = (_b = inventory === null || inventory === void 0 ? void 0 : inventory.reservedQuantity) !== null && _b !== void 0 ? _b : 0;
+        return {
+            id: showcase.id,
+            sellerId: showcase.sellerId,
+            sellerName: showcase.sellerName,
+            name: showcase.name,
+            reference: showcase.reference,
+            description: showcase.description,
+            priceInCents: showcase.priceInCents,
+            currency: "BRL",
+            category: showcase.category,
+            image: showcase.image,
             inventory: {
                 onHandQuantity,
                 reservedQuantity,
                 availableQuantity: onHandQuantity - reservedQuantity,
             },
             isAvailable: onHandQuantity - reservedQuantity > 0,
-            averageRating: (_e = ratings.get(product.id)) !== null && _e !== void 0 ? _e : null,
+            averageRating: showcase.averageRating,
         };
     }
     readCollection(filters, pagination) {
@@ -113,7 +132,7 @@ class ProductService {
             const products = yield this.repository.findMany(filters, (pagination.page - 1) * pagination.limit, pagination.limit);
             const ratings = yield this.repository.averageRatings(products.map((product) => product.id));
             return {
-                data: products.map((product) => this.toReadDto(product, ratings)),
+                data: products.map((product) => this.toReadDto(this.toShowcase(product, ratings), product.inventory)),
                 pagination: {
                     page: pagination.page,
                     limit: pagination.limit,
@@ -128,12 +147,27 @@ class ProductService {
             return (0, tracing_1.catalogSpan)("catalog.list", () => this.readCollection(filters, pagination));
         });
     }
+    // Cache-aside for the showcase only. A miss keeps today's two queries and reuses
+    // the stock of the same record; a hit or a shared in-flight load reads stock live.
     getProductReadById(productId) {
         return __awaiter(this, void 0, void 0, function* () {
-            const product = yield this.repository.findById(productId);
-            if (!product)
+            let loadedInventory = null;
+            let loadedHere = false;
+            const showcase = yield this.cache.getOrLoad(productId, () => __awaiter(this, void 0, void 0, function* () {
+                const product = yield this.repository.findById(productId);
+                if (!product)
+                    return null;
+                const ratings = yield this.repository.averageRatings([product.id]);
+                loadedInventory = product.inventory;
+                loadedHere = true;
+                return this.toShowcase(product, ratings);
+            }));
+            if (!showcase)
                 throw new customErrors_1.ObjectNotFoundError("product");
-            return this.toReadDto(product, yield this.repository.averageRatings([product.id]));
+            const inventory = loadedHere
+                ? loadedInventory
+                : yield this.repository.findInventoryByProductId(showcase.id);
+            return this.toReadDto(showcase, inventory);
         });
     }
     getProductsReadByIds(productIds, pagination) {
@@ -232,6 +266,7 @@ class ProductService {
                 data.image = normalizeOptionalString(input.image, "image");
             try {
                 yield this.repository.updateProduct(productId, data);
+                yield this.cache.invalidate(productId, "product");
                 return this.getProductReadById(productId);
             }
             catch (error) {
@@ -250,6 +285,7 @@ class ProductService {
             if (!product.isActive)
                 return;
             yield this.repository.deactivateProduct(productId, new Date());
+            yield this.cache.invalidate(productId, "product");
         });
     }
 }
