@@ -19,6 +19,10 @@ Operação em [PRODUCT_CACHE.md](../../nodejs-backend/docs/PRODUCT_CACHE.md).
   Requisições que compartilham um load em andamento também leem o estoque ao vivo.
 - Invalidação por `DEL` depois da escrita em edição e desativação de produto e em
   criação e edição de review de produto. Seller depende só do TTL (D4).
+- A invalidação remove a leitura em andamento do single-flight e incrementa uma
+  geração da chave; uma leitura iniciada antes dela não grava no Redis.
+- Só um UUID recebido já em minúsculas vira chave; qualquer outra forma vai ao
+  banco como `bypass`, sem normalização, para a resposta seguir a do PostgreSQL.
 - Fail-open com timeout de 75 ms por comando, sem fila offline, reconexão sem
   limite de tentativas com espera exponencial até 30 s e cliente fechado no
   shutdown.
@@ -28,16 +32,20 @@ Operação em [PRODUCT_CACHE.md](../../nodejs-backend/docs/PRODUCT_CACHE.md).
 ## Validação
 
 - `npx tsc --noEmit` e `npm run build` aprovados.
-- **Unitários `test:product-cache`: 17/17**, sem Redis real: flag desligada, hit,
+- **Unitários `test:product-cache`: 20/20**, sem Redis real: flag desligada, hit,
   miss, bypass, 404 não cacheado, estoque ao vivo no hit, resposta idêntica com a
   flag ligada e desligada, fail-open por erro e por timeout, valor inválido,
   single-flight com liberação após falha, invalidação após a escrita, falha de
-  invalidação sem efeito na escrita, jitter de TTL e métricas.
+  invalidação sem efeito na escrita, jitter de TTL e métricas. Correções: leitura
+  pendente invalidada não grava e uma nova leitura vai ao banco; UUID em
+  maiúsculas com o cache preenchido responde como com a flag desligada; reconexão
+  sem limite com espera até 30 s.
 - **Integração `test:product-cache:integration`: 4/4**, com Redis 6382 e
   `marketplace_dev`: miss seguido de hit, edição de produto invalidando, edição de
   review invalidando e Redis desconectado ou inalcançável (fail-open). Zero chaves
   do prefixo de teste e zero fixtures ao final.
-- Regressões: catálogo leitura **23/23**, catálogo escrita **19/19**, reviews
+- Integração repetida após as correções: **4/4**.
+- Regressões (antes das correções, que só alteram o módulo de cache): catálogo leitura **23/23**, catálogo escrita **19/19**, reviews
   **10/10**, inventário **14/14**, checkout **15/15**, métricas **15/15**,
   tracing **11/11** e logging **20/20**.
 

@@ -83,7 +83,8 @@ não impede.
 - Comandos enviados antes de a conexão ficar pronta falham e caem no PostgreSQL.
 - Gravação após o miss é melhor esforço e não atrasa a resposta.
 - Single-flight em processo: misses simultâneos do mesmo produto compartilham uma
-  leitura do banco; a entrada é liberada em `finally`, inclusive em falha.
+  leitura do banco; a entrada é liberada em `finally`, inclusive em falha. Uma
+  invalidação remove a entrada, então leituras posteriores fazem uma leitura nova.
 - `/health/ready` não depende do cache. O shutdown da API fecha o cliente.
 
 ## Métricas e logs
@@ -116,6 +117,8 @@ testes de integração da fila, para não exigir o Redis do cache em toda execu�
 ## Limites
 
 - Ganho esperado em consultas evitadas; latência e carga são medidas na 8.3.
-- Sem atomicidade PostgreSQL+Redis: uma invalidação perdida, ou um miss que lê
-  antes de uma escrita e grava depois do `DEL`, fica defasado até o TTL.
+- Sem atomicidade PostgreSQL+Redis: uma invalidação perdida fica defasada até o
+  TTL. Na mesma instância, um miss que leu o banco antes de uma invalidação não
+  grava o valor (geração por chave) e novas leituras não se juntam a ele. Entre
+  instâncias diferentes essa corrida continua possível, limitada ao TTL.
 - Single-flight é por processo; com várias instâncias, cada uma faz sua leitura.
