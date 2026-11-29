@@ -66,16 +66,20 @@ function fakeRepository(state = {}) {
     data,
     async findById(id) {
       calls.push("findById");
-      if (data.beforeFindById) {
-        await data.beforeFindById();
+      // Snapshot at query time, like a database read that started before a write.
+      const product = data.product;
+      const inventory = data.inventory;
+      const before = data.beforeFindById;
+      if (before) {
+        await before();
       }
       if (data.failFindById) {
         throw new Error("database unavailable");
       }
-      if (!data.product || data.product.id !== id) {
+      if (!product || product.id !== id) {
         return null;
       }
-      return { ...data.product, inventory: data.inventory };
+      return { ...product, inventory };
     },
     async averageRatings(ids) {
       calls.push("averageRatings");
@@ -485,6 +489,41 @@ test("single-flight shares one database load and frees the entry after failure",
   const recovered = await failingService.getProductReadById(PRODUCT_ID);
   assert.equal(recovered.id, PRODUCT_ID);
   assert.equal(failing.calls.filter((call) => call === "findById").length, 2);
+});
+
+test("invalidation during a pending load forces a new load and drops the old write", async () => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const client = fakeClient();
+  const { cache } = cacheWith(client);
+  const repository = fakeRepository({ beforeFindById: () => gate });
+  const service = new ProductService(repository, cache);
+
+  const stale = service.getProductReadById(PRODUCT_ID);
+  await delay(5);
+  repository.data.beforeFindById = null;
+  repository.data.product = productRecord({ name: "Fresh Name" });
+  await cache.invalidate(PRODUCT_ID, "product");
+
+  const fresh = await service.getProductReadById(PRODUCT_ID);
+  await flushWrites();
+  release();
+  const staleResult = await stale;
+  await flushWrites();
+
+  assert.equal(repository.calls.filter((call) => call === "findById").length, 2);
+  assert.equal(fresh.name, "Fresh Name");
+  assert.equal(staleResult.name, "Cache Unit Product");
+  const writes = client.calls.filter((call) => call[0] === "set");
+  assert.equal(writes.length, 1);
+  assert.equal(JSON.parse(writes[0][2]).name, "Fresh Name");
+  assert.equal(JSON.parse(client.store.get(KEY)).name, "Fresh Name");
+
+  const hit = await service.getProductReadById(PRODUCT_ID);
+  assert.equal(hit.name, "Fresh Name");
+  assert.equal(repository.calls.filter((call) => call === "findById").length, 2);
 });
 
 test("product writes invalidate after the repository write returns", async () => {

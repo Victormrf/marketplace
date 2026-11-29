@@ -223,6 +223,31 @@ export function createRedisProductDetailCache(
   const measurements = options.metrics ?? defaultMetrics;
   const log = options.logger ?? defaultLogger;
   const inFlight = new Map<string, Promise<ProductShowcase | null>>();
+  // Generation per key, kept only while loads for that key are running. An
+  // invalidation bumps it, so a load that started earlier never writes its value.
+  const generations = new Map<string, { generation: number; running: number }>();
+
+  function startLoad(key: string): number {
+    const state = generations.get(key) ?? { generation: 0, running: 0 };
+    state.running += 1;
+    generations.set(key, state);
+    return state.generation;
+  }
+
+  function finishLoad(key: string): void {
+    const state = generations.get(key);
+    if (!state) {
+      return;
+    }
+    state.running -= 1;
+    if (state.running === 0) {
+      generations.delete(key);
+    }
+  }
+
+  function currentGeneration(key: string): number | undefined {
+    return generations.get(key)?.generation;
+  }
 
   // Every command is bounded and reports duration; failures surface as rejections.
   async function command<T>(
@@ -316,16 +341,28 @@ export function createRedisProductDetailCache(
         return shared;
       }
 
-      const loading = (async () => {
+      const startedAt = startLoad(key);
+      // Assigned before the async body reaches its first await, so finally sees it.
+      let loading: Promise<ProductShowcase | null> | undefined;
+      loading = (async () => {
         try {
           const value = await load();
-          // Best effort and not awaited; 404 (null) is never cached.
-          if (value && cached.result === "miss") {
+          // Best effort and not awaited; 404 (null) is never cached, and a load
+          // overtaken by an invalidation must not write a possibly stale value.
+          if (
+            value &&
+            cached.result === "miss" &&
+            currentGeneration(key) === startedAt
+          ) {
             void write(key, value);
           }
           return value;
         } finally {
-          inFlight.delete(key);
+          // A newer load may own the entry after an invalidation; keep it.
+          if (inFlight.get(key) === loading) {
+            inFlight.delete(key);
+          }
+          finishLoad(key);
         }
       })();
       inFlight.set(key, loading);
@@ -337,10 +374,15 @@ export function createRedisProductDetailCache(
       if (!id) {
         return;
       }
+      const key = productDetailCacheKey(options.prefix, id);
+      // New reads must not join a load that started before this write.
+      inFlight.delete(key);
+      const state = generations.get(key);
+      if (state) {
+        state.generation += 1;
+      }
       try {
-        await command("del", () =>
-          options.client.del(productDetailCacheKey(options.prefix, id)),
-        );
+        await command("del", () => options.client.del(key));
         measurements.cacheInvalidation(reason, "success");
       } catch (error) {
         measurements.cacheInvalidation(

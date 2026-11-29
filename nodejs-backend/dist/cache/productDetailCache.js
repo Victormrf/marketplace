@@ -160,6 +160,30 @@ function createRedisProductDetailCache(options) {
     const measurements = (_c = options.metrics) !== null && _c !== void 0 ? _c : metrics_1.metrics;
     const log = (_d = options.logger) !== null && _d !== void 0 ? _d : logger_1.logger;
     const inFlight = new Map();
+    // Generation per key, kept only while loads for that key are running. An
+    // invalidation bumps it, so a load that started earlier never writes its value.
+    const generations = new Map();
+    function startLoad(key) {
+        var _a;
+        const state = (_a = generations.get(key)) !== null && _a !== void 0 ? _a : { generation: 0, running: 0 };
+        state.running += 1;
+        generations.set(key, state);
+        return state.generation;
+    }
+    function finishLoad(key) {
+        const state = generations.get(key);
+        if (!state) {
+            return;
+        }
+        state.running -= 1;
+        if (state.running === 0) {
+            generations.delete(key);
+        }
+    }
+    function currentGeneration(key) {
+        var _a;
+        return (_a = generations.get(key)) === null || _a === void 0 ? void 0 : _a.generation;
+    }
     // Every command is bounded and reports duration; failures surface as rejections.
     function command(operation, run) {
         return __awaiter(this, void 0, void 0, function* () {
@@ -240,17 +264,27 @@ function createRedisProductDetailCache(options) {
                     measurements.cacheSingleflightShared(exports.PRODUCT_DETAIL_CACHE);
                     return shared;
                 }
-                const loading = (() => __awaiter(this, void 0, void 0, function* () {
+                const startedAt = startLoad(key);
+                // Assigned before the async body reaches its first await, so finally sees it.
+                let loading;
+                loading = (() => __awaiter(this, void 0, void 0, function* () {
                     try {
                         const value = yield load();
-                        // Best effort and not awaited; 404 (null) is never cached.
-                        if (value && cached.result === "miss") {
+                        // Best effort and not awaited; 404 (null) is never cached, and a load
+                        // overtaken by an invalidation must not write a possibly stale value.
+                        if (value &&
+                            cached.result === "miss" &&
+                            currentGeneration(key) === startedAt) {
                             void write(key, value);
                         }
                         return value;
                     }
                     finally {
-                        inFlight.delete(key);
+                        // A newer load may own the entry after an invalidation; keep it.
+                        if (inFlight.get(key) === loading) {
+                            inFlight.delete(key);
+                        }
+                        finishLoad(key);
                     }
                 }))();
                 inFlight.set(key, loading);
@@ -263,8 +297,15 @@ function createRedisProductDetailCache(options) {
                 if (!id) {
                     return;
                 }
+                const key = productDetailCacheKey(options.prefix, id);
+                // New reads must not join a load that started before this write.
+                inFlight.delete(key);
+                const state = generations.get(key);
+                if (state) {
+                    state.generation += 1;
+                }
                 try {
-                    yield command("del", () => options.client.del(productDetailCacheKey(options.prefix, id)));
+                    yield command("del", () => options.client.del(key));
                     measurements.cacheInvalidation(reason, "success");
                 }
                 catch (error) {
