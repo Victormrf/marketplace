@@ -1,0 +1,57 @@
+# Etapa 8.2 — Cache-aside do detalhe de produto
+
+Concluída em 29/11/2026, conforme as decisões D1–D8 da
+[proposta da 8.1](STEP_8_1_CACHE_SELECTION_PROPOSAL.md) e o adendo do handoff.
+Operação em [PRODUCT_CACHE.md](../../nodejs-backend/docs/PRODUCT_CACHE.md).
+
+## Implementação
+
+- `docker-compose.cache.yml` próprio: Redis 7.4.2 em `127.0.0.1:6382`, 32 MiB,
+  `allkeys-lru`, sem persistência e 96 MiB de container. Redis da fila intocado.
+- `ioredis` 5.11.1 como dependência direta, mesma versão já resolvida pelo
+  BullMQ. O lockfile mudou uma linha.
+- Módulo genérico `src/cache/productDetailCache.ts` com `getOrLoad` e
+  `invalidate`, injetado no `ProductService` e no `ReviewService` pelo
+  construtor. Com a flag desligada, a implementação injetada só chama `load()`.
+- `ProductShowcase` em `src/types/product.ts`. A vitrine é montada como objeto
+  literal; o valor lido do Redis é validado campo a campo antes do uso.
+- Miss com as 2 consultas atuais, acerto com 1 (inventário por `productId`).
+  Requisições que compartilham um load em andamento também leem o estoque ao vivo.
+- Invalidação por `DEL` depois da escrita em edição e desativação de produto e em
+  criação e edição de review de produto. Seller depende só do TTL (D4).
+- Fail-open com timeout de 75 ms por comando, sem fila offline, reconexão
+  limitada a 20 tentativas e cliente fechado no shutdown.
+- Quatro métricas novas no registry da 6.2 e três eventos de log, sem IDs ou
+  chaves.
+
+## Validação
+
+- `npx tsc --noEmit` e `npm run build` aprovados.
+- **Unitários `test:product-cache`: 17/17**, sem Redis real: flag desligada, hit,
+  miss, bypass, 404 não cacheado, estoque ao vivo no hit, resposta idêntica com a
+  flag ligada e desligada, fail-open por erro e por timeout, valor inválido,
+  single-flight com liberação após falha, invalidação após a escrita, falha de
+  invalidação sem efeito na escrita, jitter de TTL e métricas.
+- **Integração `test:product-cache:integration`: 4/4**, com Redis 6382 e
+  `marketplace_dev`: miss seguido de hit, edição de produto invalidando, edição de
+  review invalidando e Redis desconectado ou inalcançável (fail-open). Zero chaves
+  do prefixo de teste e zero fixtures ao final.
+- Regressões: catálogo leitura **23/23**, catálogo escrita **19/19**, reviews
+  **10/10**, inventário **14/14**, checkout **15/15**, métricas **15/15**,
+  tracing **11/11** e logging **20/20**.
+
+## Limitações
+
+- Nenhuma medição comparativa de latência ou carga: fica para a 8.3.
+- Criação de review coberta só por teste unitário; a integração exigiria fixture
+  de pedido entregue.
+- `invalidate` recebe também o motivo (`product` ou `review`), exigido pela métrica
+  de invalidação.
+- Depois de 20 tentativas de reconexão, o cliente desiste e a API segue no
+  PostgreSQL até reiniciar.
+- Escritas fora dos services não invalidam; com a flag ligada, a vitrine pode
+  ficar até 66 s defasada depois delas.
+
+Sem mudanças em schema, migrations, seed, scripts de escala, carga ou E2E,
+frontend ou fila. **Próxima 8.3**, com autorização de carga ainda pendente de
+decisão.
