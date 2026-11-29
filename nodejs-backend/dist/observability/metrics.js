@@ -9,7 +9,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.metrics = void 0;
+exports.metrics = exports.CACHE_INVALIDATION_REASONS = exports.CACHE_OPERATION_OUTCOMES = exports.CACHE_OPERATIONS = exports.CACHE_REQUEST_RESULTS = exports.CACHE_NAMES = void 0;
 exports.createMetrics = createMetrics;
 exports.isMetricsScrape = isMetricsScrape;
 exports.metricsHandler = metricsHandler;
@@ -17,6 +17,11 @@ const prom_client_1 = require("prom-client");
 const node_fs_1 = require("node:fs");
 const node_crypto_1 = require("node:crypto");
 const checkout_1 = require("../types/checkout");
+exports.CACHE_NAMES = ["product_detail"];
+exports.CACHE_REQUEST_RESULTS = ["hit", "miss", "error", "bypass"];
+exports.CACHE_OPERATIONS = ["get", "set", "del"];
+exports.CACHE_OPERATION_OUTCOMES = ["success", "error", "timeout"];
+exports.CACHE_INVALIDATION_REASONS = ["product", "review"];
 // Instrumentation is best effort and never changes a business response.
 function safely(operation) {
     try {
@@ -119,6 +124,31 @@ function createMetrics(enabled = false, processMetrics = true) {
         buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5],
         registers,
     });
+    const cacheRequests = new prom_client_1.Counter({
+        name: "marketplace_cache_requests_total",
+        help: "Cache lookups by result; bypass means the key was not eligible for caching.",
+        labelNames: ["cache", "result"],
+        registers,
+    });
+    const cacheOperationDuration = new prom_client_1.Histogram({
+        name: "marketplace_cache_operation_duration_seconds",
+        help: "Duration of individual cache commands, including timeouts and failures.",
+        labelNames: ["operation", "outcome"],
+        buckets: [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25],
+        registers,
+    });
+    const cacheInvalidations = new prom_client_1.Counter({
+        name: "marketplace_cache_invalidations_total",
+        help: "Cache invalidations after committed writes, by reason and outcome.",
+        labelNames: ["reason", "outcome"],
+        registers,
+    });
+    const cacheSingleflightShared = new prom_client_1.Counter({
+        name: "marketplace_cache_singleflight_shared_total",
+        help: "Cache misses that reused an in-flight database load in this process.",
+        labelNames: ["cache"],
+        registers,
+    });
     if (enabled) {
         connections.set(Number.NaN);
         activeSessions.set(Number.NaN);
@@ -179,6 +209,31 @@ function createMetrics(enabled = false, processMetrics = true) {
             if (Number.isFinite(milliseconds) && milliseconds >= 0) {
                 update(() => queries.inc());
                 update(() => queryDuration.observe(milliseconds / 1000));
+            }
+        },
+        cacheRequest(cache, result) {
+            if (exports.CACHE_NAMES.includes(cache) &&
+                exports.CACHE_REQUEST_RESULTS.includes(result)) {
+                update(() => cacheRequests.inc({ cache, result }));
+            }
+        },
+        cacheOperation(operation, outcome, seconds) {
+            if (exports.CACHE_OPERATIONS.includes(operation) &&
+                exports.CACHE_OPERATION_OUTCOMES.includes(outcome) &&
+                Number.isFinite(seconds) &&
+                seconds >= 0) {
+                update(() => cacheOperationDuration.observe({ operation, outcome }, seconds));
+            }
+        },
+        cacheInvalidation(reason, outcome) {
+            if (exports.CACHE_INVALIDATION_REASONS.includes(reason) &&
+                exports.CACHE_OPERATION_OUTCOMES.includes(outcome)) {
+                update(() => cacheInvalidations.inc({ reason, outcome }));
+            }
+        },
+        cacheSingleflightShared(cache) {
+            if (exports.CACHE_NAMES.includes(cache)) {
+                update(() => cacheSingleflightShared.inc({ cache }));
             }
         },
         databaseResult(snapshot, seconds) {

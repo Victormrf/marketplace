@@ -12,6 +12,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.ReviewService = void 0;
 const client_1 = require("@prisma/client");
 const library_1 = require("@prisma/client/runtime/library");
+const productDetailCache_1 = require("../cache/productDetailCache");
 const customerRepository_1 = require("../repositories/customerRepository");
 const reviewRepository_1 = require("../repositories/reviewRepository");
 const customErrors_1 = require("../utils/customErrors");
@@ -59,8 +60,9 @@ function duplicateReviewError(target) {
         : "This seller has already received a review from you.");
 }
 class ReviewService {
-    constructor(repository = reviewRepository_1.reviewRepository) {
+    constructor(repository = reviewRepository_1.reviewRepository, productCache = productDetailCache_1.productDetailCache) {
         this.repository = repository;
+        this.productCache = productCache;
     }
     requireCustomer(user) {
         return __awaiter(this, void 0, void 0, function* () {
@@ -93,6 +95,10 @@ class ReviewService {
                 const record = yield this.repository.create(Object.assign(Object.assign({ userId: user.id }, (target === "product"
                     ? { productId: targetId }
                     : { sellerId: targetId })), { rating: normalized.rating, comment: (_a = normalized.comment) !== null && _a !== void 0 ? _a : null }));
+                // Only product reviews feed the cached averageRating.
+                if (record.productId) {
+                    yield this.productCache.invalidate(record.productId, "review");
+                }
                 return toDto(record);
             }
             catch (error) {
@@ -154,6 +160,9 @@ class ReviewService {
                 : { comment: normalized.comment })));
             if (!updated)
                 throw new customErrors_1.ObjectNotFoundError("Review");
+            if (updated.productId) {
+                yield this.productCache.invalidate(updated.productId, "review");
+            }
             return toDto(updated);
         });
     }

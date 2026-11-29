@@ -25,6 +25,9 @@ const logCodes = [
     "QUEUE_PUBLICATION_FAILED",
     "WORKER_SHUTDOWN_INCOMPLETE",
     "QUEUE_SHUTDOWN_INCOMPLETE",
+    "CACHE_UNAVAILABLE",
+    "CACHE_TIMEOUT",
+    "CACHE_INVALID_VALUE",
 ];
 const levels = { debug: 10, info: 20, warn: 30, error: 40 };
 const events = [
@@ -48,6 +51,9 @@ const events = [
     "delivery.discovery.completed",
     "delivery.discovery.failed",
     "delivery.discovery.stopped",
+    "cache.operation.failed",
+    "cache.invalidation.failed",
+    "cache.connection.failed",
 ];
 function safeContext(input) {
     var _a;

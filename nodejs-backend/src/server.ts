@@ -22,6 +22,7 @@ import { checkoutRoutes } from "./controllers/checkoutController";
 import { refundRoutes } from "./controllers/refundController";
 import { requestLogging } from "./middlewares/requestLogging";
 import { logger } from "./utils/logger";
+import { productDetailCacheRuntime } from "./cache/productDetailCache";
 import { metrics, metricsHandler } from "./observability/metrics";
 import {
   createPostgresCollector,
@@ -113,6 +114,7 @@ async function shutdown() {
   }
   await postgresCollector.stop();
   await stopTracing();
+  await productDetailCacheRuntime.close();
   await prisma.$disconnect();
   logger.info("server.stopped");
   process.exit(0);

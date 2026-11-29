@@ -1,3 +1,5 @@
+import { productDetailCache } from "../cache/productDetailCache";
+import type { ProductDetailCachePort } from "../cache/productDetailCache";
 import { catalogSpan } from "../observability/tracing";
 import { ProductCategory } from "@prisma/client";
 import { productRepository } from "../repositories/productRepository";
@@ -19,6 +21,8 @@ import type {
   ProductActor,
   ProductAuthorizationRecord,
   ProductCreateInput,
+  ProductInventorySnapshot,
+  ProductShowcase,
   ProductUpdateInput,
 } from "../types/product";
 import {
@@ -107,14 +111,14 @@ function rejectUnknownFields(input: Record<string, unknown>) {
 export class ProductService {
   constructor(
     private readonly repository: ProductRepositoryPort = productRepository,
+    private readonly cache: ProductDetailCachePort = productDetailCache,
   ) {}
 
-  private toReadDto(
+  // Built field by field so no Prisma field (such as inventory) leaks into the cache.
+  private toShowcase(
     product: ProductReadRecord,
     ratings: Map<string, number>,
-  ): ProductReadDto {
-    const onHandQuantity = product.inventory?.onHandQuantity ?? 0;
-    const reservedQuantity = product.inventory?.reservedQuantity ?? 0;
+  ): ProductShowcase {
     return {
       id: product.id,
       sellerId: product.sellerId,
@@ -126,13 +130,34 @@ export class ProductService {
       currency: "BRL",
       category: product.category,
       image: product.image,
+      averageRating: ratings.get(product.id) ?? null,
+    };
+  }
+
+  private toReadDto(
+    showcase: ProductShowcase,
+    inventory: ProductInventorySnapshot | null,
+  ): ProductReadDto {
+    const onHandQuantity = inventory?.onHandQuantity ?? 0;
+    const reservedQuantity = inventory?.reservedQuantity ?? 0;
+    return {
+      id: showcase.id,
+      sellerId: showcase.sellerId,
+      sellerName: showcase.sellerName,
+      name: showcase.name,
+      reference: showcase.reference,
+      description: showcase.description,
+      priceInCents: showcase.priceInCents,
+      currency: "BRL",
+      category: showcase.category,
+      image: showcase.image,
       inventory: {
         onHandQuantity,
         reservedQuantity,
         availableQuantity: onHandQuantity - reservedQuantity,
       },
       isAvailable: onHandQuantity - reservedQuantity > 0,
-      averageRating: ratings.get(product.id) ?? null,
+      averageRating: showcase.averageRating,
     };
   }
 
@@ -150,7 +175,9 @@ export class ProductService {
       products.map((product) => product.id),
     );
     return {
-      data: products.map((product) => this.toReadDto(product, ratings)),
+      data: products.map((product) =>
+        this.toReadDto(this.toShowcase(product, ratings), product.inventory),
+      ),
       pagination: {
         page: pagination.page,
         limit: pagination.limit,
@@ -169,13 +196,26 @@ export class ProductService {
     );
   }
 
+  // Cache-aside for the showcase only. A miss keeps today's two queries and reuses
+  // the stock of the same record; a hit or a shared in-flight load reads stock live.
   async getProductReadById(productId: string): Promise<ProductReadDto> {
-    const product = await this.repository.findById(productId);
-    if (!product) throw new ObjectNotFoundError("product");
-    return this.toReadDto(
-      product,
-      await this.repository.averageRatings([product.id]),
-    );
+    let loadedInventory: ProductInventorySnapshot | null = null;
+    let loadedHere = false;
+
+    const showcase = await this.cache.getOrLoad(productId, async () => {
+      const product = await this.repository.findById(productId);
+      if (!product) return null;
+      const ratings = await this.repository.averageRatings([product.id]);
+      loadedInventory = product.inventory;
+      loadedHere = true;
+      return this.toShowcase(product, ratings);
+    });
+    if (!showcase) throw new ObjectNotFoundError("product");
+
+    const inventory = loadedHere
+      ? loadedInventory
+      : await this.repository.findInventoryByProductId(showcase.id);
+    return this.toReadDto(showcase, inventory);
   }
 
   async getProductsReadByIds(
@@ -282,6 +322,7 @@ export class ProductService {
       data.image = normalizeOptionalString(input.image, "image");
     try {
       await this.repository.updateProduct(productId, data);
+      await this.cache.invalidate(productId, "product");
       return this.getProductReadById(productId);
     } catch (error) {
       if (isUniqueViolation(error))
@@ -301,5 +342,6 @@ export class ProductService {
     await this.assertCanManage(product, actor);
     if (!product.isActive) return;
     await this.repository.deactivateProduct(productId, new Date());
+    await this.cache.invalidate(productId, "product");
   }
 }

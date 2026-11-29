@@ -98,6 +98,15 @@ class ProductRepository {
             });
         });
     }
+    // Stock is read live on every detail response, including cache hits.
+    findInventoryByProductId(productId) {
+        return __awaiter(this, void 0, void 0, function* () {
+            return db_1.default.inventory.findUnique({
+                where: { productId },
+                select: { onHandQuantity: true, reservedQuantity: true },
+            });
+        });
+    }
     averageRatings(productIds) {
         return __awaiter(this, void 0, void 0, function* () {
             if (productIds.length === 0)

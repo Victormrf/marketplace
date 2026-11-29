@@ -6,6 +6,7 @@ const testFiles = [
   "tests/tracing-health.test.js",
   "tests/catalog-read.integration.test.js",
   "tests/catalog-write.integration.test.js",
+  "tests/product-cache.test.js",
   "tests/inventory.integration.test.js",
   "tests/auth.integration.test.js",
   "tests/customer-address.integration.test.js",
