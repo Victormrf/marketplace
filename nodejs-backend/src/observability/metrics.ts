@@ -22,6 +22,19 @@ type HttpResult = {
   outcome: "finished" | "connection_closed";
 };
 
+export const CACHE_NAMES = ["product_detail"] as const;
+export const CACHE_REQUEST_RESULTS = ["hit", "miss", "error", "bypass"] as const;
+export const CACHE_OPERATIONS = ["get", "set", "del"] as const;
+export const CACHE_OPERATION_OUTCOMES = ["success", "error", "timeout"] as const;
+export const CACHE_INVALIDATION_REASONS = ["product", "review"] as const;
+
+export type CacheName = (typeof CACHE_NAMES)[number];
+export type CacheRequestResult = (typeof CACHE_REQUEST_RESULTS)[number];
+export type CacheOperation = (typeof CACHE_OPERATIONS)[number];
+export type CacheOperationOutcome = (typeof CACHE_OPERATION_OUTCOMES)[number];
+export type CacheInvalidationReason =
+  (typeof CACHE_INVALIDATION_REASONS)[number];
+
 // Instrumentation is best effort and never changes a business response.
 function safely(operation: () => void): boolean {
   try {
@@ -125,6 +138,32 @@ export function createMetrics(enabled = false, processMetrics = true) {
     registers,
   });
 
+  const cacheRequests = new Counter({
+    name: "marketplace_cache_requests_total",
+    help: "Cache lookups by result; bypass means the key was not eligible for caching.",
+    labelNames: ["cache", "result"] as const,
+    registers,
+  });
+  const cacheOperationDuration = new Histogram({
+    name: "marketplace_cache_operation_duration_seconds",
+    help: "Duration of individual cache commands, including timeouts and failures.",
+    labelNames: ["operation", "outcome"] as const,
+    buckets: [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25],
+    registers,
+  });
+  const cacheInvalidations = new Counter({
+    name: "marketplace_cache_invalidations_total",
+    help: "Cache invalidations after committed writes, by reason and outcome.",
+    labelNames: ["reason", "outcome"] as const,
+    registers,
+  });
+  const cacheSingleflightShared = new Counter({
+    name: "marketplace_cache_singleflight_shared_total",
+    help: "Cache misses that reused an in-flight database load in this process.",
+    labelNames: ["cache"] as const,
+    registers,
+  });
+
   if (enabled) {
     connections.set(Number.NaN);
     activeSessions.set(Number.NaN);
@@ -190,6 +229,46 @@ export function createMetrics(enabled = false, processMetrics = true) {
       if (Number.isFinite(milliseconds) && milliseconds >= 0) {
         update(() => queries.inc());
         update(() => queryDuration.observe(milliseconds / 1000));
+      }
+    },
+    cacheRequest(cache: CacheName, result: CacheRequestResult) {
+      if (
+        CACHE_NAMES.includes(cache) &&
+        CACHE_REQUEST_RESULTS.includes(result)
+      ) {
+        update(() => cacheRequests.inc({ cache, result }));
+      }
+    },
+    cacheOperation(
+      operation: CacheOperation,
+      outcome: CacheOperationOutcome,
+      seconds: number,
+    ) {
+      if (
+        CACHE_OPERATIONS.includes(operation) &&
+        CACHE_OPERATION_OUTCOMES.includes(outcome) &&
+        Number.isFinite(seconds) &&
+        seconds >= 0
+      ) {
+        update(() =>
+          cacheOperationDuration.observe({ operation, outcome }, seconds),
+        );
+      }
+    },
+    cacheInvalidation(
+      reason: CacheInvalidationReason,
+      outcome: CacheOperationOutcome,
+    ) {
+      if (
+        CACHE_INVALIDATION_REASONS.includes(reason) &&
+        CACHE_OPERATION_OUTCOMES.includes(outcome)
+      ) {
+        update(() => cacheInvalidations.inc({ reason, outcome }));
+      }
+    },
+    cacheSingleflightShared(cache: CacheName) {
+      if (CACHE_NAMES.includes(cache)) {
+        update(() => cacheSingleflightShared.inc({ cache }));
       }
     },
     databaseResult(

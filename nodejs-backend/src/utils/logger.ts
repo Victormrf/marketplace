@@ -22,6 +22,9 @@ const logCodes = [
   "QUEUE_PUBLICATION_FAILED",
   "WORKER_SHUTDOWN_INCOMPLETE",
   "QUEUE_SHUTDOWN_INCOMPLETE",
+  "CACHE_UNAVAILABLE",
+  "CACHE_TIMEOUT",
+  "CACHE_INVALID_VALUE",
 ] as const;
 export type LogCode = (typeof logCodes)[number];
 
@@ -48,6 +51,9 @@ const events = [
   "delivery.discovery.completed",
   "delivery.discovery.failed",
   "delivery.discovery.stopped",
+  "cache.operation.failed",
+  "cache.invalidation.failed",
+  "cache.connection.failed",
 ] as const;
 type LogEvent = (typeof events)[number];
 

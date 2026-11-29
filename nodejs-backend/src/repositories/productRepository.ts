@@ -1,6 +1,7 @@
 import { catalogSpan } from "../observability/tracing";
 import { Prisma, ProductCategory } from "@prisma/client";
 import prisma from "../config/db";
+import type { ProductInventorySnapshot } from "../types/product";
 import { ProductReadFilters } from "../types/productRead";
 
 export type ProductReadRecord = Prisma.ProductGetPayload<{
@@ -43,6 +44,9 @@ export interface ProductRepositoryPort {
     take: number,
   ): Promise<ProductReadRecord[]>;
   findById(id: string): Promise<ProductReadRecord | null>;
+  findInventoryByProductId(
+    productId: string,
+  ): Promise<ProductInventorySnapshot | null>;
   averageRatings(productIds: string[]): Promise<Map<string, number>>;
   findActiveSellerByUserId(userId: string): Promise<{ id: string } | null>;
   findForAuthorization(
@@ -135,6 +139,16 @@ export class ProductRepository implements ProductRepositoryPort {
     return prisma.product.findFirst({
       where: { AND: [buildWhere({}), { id }] },
       select: PRODUCT_READ_SELECT,
+    });
+  }
+
+  // Stock is read live on every detail response, including cache hits.
+  async findInventoryByProductId(
+    productId: string,
+  ): Promise<ProductInventorySnapshot | null> {
+    return prisma.inventory.findUnique({
+      where: { productId },
+      select: { onHandQuantity: true, reservedQuantity: true },
     });
   }
 

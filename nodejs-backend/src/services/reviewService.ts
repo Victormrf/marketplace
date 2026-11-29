@@ -1,5 +1,7 @@
 import { UserRole } from "@prisma/client";
 import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
+import { productDetailCache } from "../cache/productDetailCache";
+import type { ProductDetailCachePort } from "../cache/productDetailCache";
 import { customerRepository } from "../repositories/customerRepository";
 import {
   ReviewRepository,
@@ -79,6 +81,7 @@ function duplicateReviewError(target: ReviewTarget): ConflictError {
 export class ReviewService {
   constructor(
     private readonly repository: ReviewRepository = reviewRepository,
+    private readonly productCache: ProductDetailCachePort = productDetailCache,
   ) {}
 
   private async requireCustomer(user: AuthenticatedUserDto): Promise<string> {
@@ -121,6 +124,10 @@ export class ReviewService {
         rating: normalized.rating as number,
         comment: normalized.comment ?? null,
       });
+      // Only product reviews feed the cached averageRating.
+      if (record.productId) {
+        await this.productCache.invalidate(record.productId, "review");
+      }
       return toDto(record);
     } catch (error) {
       if (
@@ -200,6 +207,9 @@ export class ReviewService {
         : { comment: normalized.comment }),
     });
     if (!updated) throw new ObjectNotFoundError("Review");
+    if (updated.productId) {
+      await this.productCache.invalidate(updated.productId, "review");
+    }
     return toDto(updated);
   }
 }
