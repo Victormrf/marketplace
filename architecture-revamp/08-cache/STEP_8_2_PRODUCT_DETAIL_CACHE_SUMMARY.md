@@ -19,8 +19,9 @@ Operação em [PRODUCT_CACHE.md](../../nodejs-backend/docs/PRODUCT_CACHE.md).
   Requisições que compartilham um load em andamento também leem o estoque ao vivo.
 - Invalidação por `DEL` depois da escrita em edição e desativação de produto e em
   criação e edição de review de produto. Seller depende só do TTL (D4).
-- Fail-open com timeout de 75 ms por comando, sem fila offline, reconexão
-  limitada a 20 tentativas e cliente fechado no shutdown.
+- Fail-open com timeout de 75 ms por comando, sem fila offline, reconexão sem
+  limite de tentativas com espera exponencial até 30 s e cliente fechado no
+  shutdown.
 - Quatro métricas novas no registry da 6.2 e três eventos de log, sem IDs ou
   chaves.
 
@@ -47,8 +48,9 @@ Operação em [PRODUCT_CACHE.md](../../nodejs-backend/docs/PRODUCT_CACHE.md).
   de pedido entregue.
 - `invalidate` recebe também o motivo (`product` ou `review`), exigido pela métrica
   de invalidação.
-- Depois de 20 tentativas de reconexão, o cliente desiste e a API segue no
-  PostgreSQL até reiniciar.
+- Durante uma queda do Redis, as leituras ficam no PostgreSQL e o cliente tenta
+  reconectar indefinidamente, com até 30 s entre tentativas; a volta do cache pode
+  levar até esse intervalo depois que o Redis estiver de pé.
 - Escritas fora dos services não invalidam; com a flag ligada, a vitrine pode
   ficar até 66 s defasada depois delas.
 

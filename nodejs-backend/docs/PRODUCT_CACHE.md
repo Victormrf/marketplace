@@ -75,9 +75,11 @@ não impede.
 - **Fail-open:** erro, timeout ou desconexão do Redis levam ao PostgreSQL, sem 5xx.
 - Timeout por comando: **75 ms** (`commandTimeout` do ioredis e um limite próprio
   no módulo). Sem fila offline e sem retry por comando.
-- Reconexão: até **20** tentativas, com espera de 200 ms × tentativa, no máximo
-  2 s (cerca de 36 s no total). Depois disso o cliente desiste e a API segue no
-  PostgreSQL até ser reiniciada.
+- Reconexão: **sem limite de tentativas**, com espera exponencial a partir de
+  200 ms (200, 400, 800 ms...) até no máximo **30 s** entre tentativas. Enquanto o
+  Redis estiver fora, as leituras seguem no PostgreSQL; quando ele volta, o cache
+  volta a ser usado sem reiniciar a API. Cada tentativa falha gera um log
+  `cache.connection.failed`, no máximo um a cada 30 s em uma queda longa.
 - Comandos enviados antes de a conexão ficar pronta falham e caem no PostgreSQL.
 - Gravação após o miss é melhor esforço e não atrasa a resposta.
 - Single-flight em processo: misses simultâneos do mesmo produto compartilham uma

@@ -4,7 +4,8 @@ const { setTimeout: delay } = require("node:timers/promises");
 
 const {
   CACHE_COMMAND_TIMEOUT_MS,
-  CACHE_MAX_RECONNECT_ATTEMPTS,
+  CACHE_MAX_RECONNECT_DELAY_MS,
+  cacheReconnectDelayMs,
   createPassthroughProductDetailCache,
   createProductDetailCacheRuntime,
   createRedisProductDetailCache,
@@ -221,12 +222,25 @@ test("configuration requires a valid Redis URL and prefix only when enabled", ()
   assert.equal(config.connection.commandTimeout, CACHE_COMMAND_TIMEOUT_MS);
   assert.equal(config.connection.enableOfflineQueue, false);
   assert.equal(config.connection.maxRetriesPerRequest, 0);
-  assert.equal(config.connection.retryStrategy(1), 200);
-  assert.equal(config.connection.retryStrategy(CACHE_MAX_RECONNECT_ATTEMPTS), 2000);
-  assert.equal(
-    config.connection.retryStrategy(CACHE_MAX_RECONNECT_ATTEMPTS + 1),
-    null,
+  assert.equal(config.connection.retryStrategy, cacheReconnectDelayMs);
+});
+
+test("reconnection never gives up and backs off up to 30 seconds", () => {
+  assert.equal(CACHE_MAX_RECONNECT_DELAY_MS, 30000);
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6, 7, 8, 9].map(cacheReconnectDelayMs),
+    [200, 400, 800, 1600, 3200, 6400, 12800, 25600, 30000],
   );
+  for (const attempt of [10, 100, 10_000, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(cacheReconnectDelayMs(attempt), 30000);
+  }
+  let previous = 0;
+  for (let attempt = 1; attempt <= 50; attempt += 1) {
+    const wait = cacheReconnectDelayMs(attempt);
+    assert.equal(typeof wait, "number");
+    assert.ok(wait >= previous && wait <= 30000);
+    previous = wait;
+  }
 });
 
 test("flag off uses a passthrough cache that always loads from the database", async () => {

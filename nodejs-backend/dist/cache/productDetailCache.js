@@ -12,8 +12,9 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.productDetailCache = exports.productDetailCacheRuntime = exports.DEFAULT_CACHE_KEY_PREFIX = exports.CACHE_MAX_RECONNECT_ATTEMPTS = exports.CACHE_COMMAND_TIMEOUT_MS = exports.PRODUCT_DETAIL_TTL_JITTER = exports.PRODUCT_DETAIL_TTL_MS = exports.PRODUCT_DETAIL_KEY_VERSION = exports.PRODUCT_DETAIL_CACHE = void 0;
+exports.productDetailCache = exports.productDetailCacheRuntime = exports.DEFAULT_CACHE_KEY_PREFIX = exports.CACHE_MAX_RECONNECT_DELAY_MS = exports.CACHE_RECONNECT_BASE_DELAY_MS = exports.CACHE_COMMAND_TIMEOUT_MS = exports.PRODUCT_DETAIL_TTL_JITTER = exports.PRODUCT_DETAIL_TTL_MS = exports.PRODUCT_DETAIL_KEY_VERSION = exports.PRODUCT_DETAIL_CACHE = void 0;
 exports.productDetailCacheConfig = productDetailCacheConfig;
+exports.cacheReconnectDelayMs = cacheReconnectDelayMs;
 exports.cacheableProductId = cacheableProductId;
 exports.productDetailCacheKey = productDetailCacheKey;
 exports.productDetailTtlMs = productDetailTtlMs;
@@ -31,7 +32,8 @@ exports.PRODUCT_DETAIL_KEY_VERSION = "v1";
 exports.PRODUCT_DETAIL_TTL_MS = 60000;
 exports.PRODUCT_DETAIL_TTL_JITTER = 0.1;
 exports.CACHE_COMMAND_TIMEOUT_MS = 75;
-exports.CACHE_MAX_RECONNECT_ATTEMPTS = 20;
+exports.CACHE_RECONNECT_BASE_DELAY_MS = 200;
+exports.CACHE_MAX_RECONNECT_DELAY_MS = 30000;
 exports.DEFAULT_CACHE_KEY_PREFIX = "mkt:cache";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PREFIX_PATTERN = /^[a-z0-9](?:[a-z0-9:-]{0,78}[a-z0-9])?$/;
@@ -75,11 +77,15 @@ function productDetailCacheConfig(env = process.env) {
             commandTimeout: exports.CACHE_COMMAND_TIMEOUT_MS,
             maxRetriesPerRequest: 0,
             enableOfflineQueue: false,
-            retryStrategy: (attempt) => attempt > exports.CACHE_MAX_RECONNECT_ATTEMPTS
-                ? null
-                : Math.min(attempt * 200, 2000),
+            // Never gives up: reads stay on PostgreSQL until Redis is back.
+            retryStrategy: cacheReconnectDelayMs,
         },
     };
+}
+// Exponential backoff without an attempt limit: 200 ms, 400 ms, 800 ms ... up to 30 s.
+function cacheReconnectDelayMs(attempt) {
+    const exponent = Math.min(Math.max(attempt, 1) - 1, 20);
+    return Math.min(exports.CACHE_RECONNECT_BASE_DELAY_MS * 2 ** exponent, exports.CACHE_MAX_RECONNECT_DELAY_MS);
 }
 // The id is used as given: only a UUID already in lowercase becomes a key. Any
 // other form (upper case, spaces) bypasses the cache, so the response always

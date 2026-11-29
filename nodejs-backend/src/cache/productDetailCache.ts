@@ -18,7 +18,8 @@ export const PRODUCT_DETAIL_KEY_VERSION = "v1";
 export const PRODUCT_DETAIL_TTL_MS = 60_000;
 export const PRODUCT_DETAIL_TTL_JITTER = 0.1;
 export const CACHE_COMMAND_TIMEOUT_MS = 75;
-export const CACHE_MAX_RECONNECT_ATTEMPTS = 20;
+export const CACHE_RECONNECT_BASE_DELAY_MS = 200;
+export const CACHE_MAX_RECONNECT_DELAY_MS = 30_000;
 export const DEFAULT_CACHE_KEY_PREFIX = "mkt:cache";
 
 const UUID_PATTERN =
@@ -105,12 +106,19 @@ export function productDetailCacheConfig(
       commandTimeout: CACHE_COMMAND_TIMEOUT_MS,
       maxRetriesPerRequest: 0,
       enableOfflineQueue: false,
-      retryStrategy: (attempt: number) =>
-        attempt > CACHE_MAX_RECONNECT_ATTEMPTS
-          ? null
-          : Math.min(attempt * 200, 2000),
+      // Never gives up: reads stay on PostgreSQL until Redis is back.
+      retryStrategy: cacheReconnectDelayMs,
     },
   };
+}
+
+// Exponential backoff without an attempt limit: 200 ms, 400 ms, 800 ms ... up to 30 s.
+export function cacheReconnectDelayMs(attempt: number): number {
+  const exponent = Math.min(Math.max(attempt, 1) - 1, 20);
+  return Math.min(
+    CACHE_RECONNECT_BASE_DELAY_MS * 2 ** exponent,
+    CACHE_MAX_RECONNECT_DELAY_MS,
+  );
 }
 
 // The id is used as given: only a UUID already in lowercase becomes a key. Any
