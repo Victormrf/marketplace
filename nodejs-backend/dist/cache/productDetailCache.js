@@ -14,7 +14,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.productDetailCache = exports.productDetailCacheRuntime = exports.DEFAULT_CACHE_KEY_PREFIX = exports.CACHE_MAX_RECONNECT_ATTEMPTS = exports.CACHE_COMMAND_TIMEOUT_MS = exports.PRODUCT_DETAIL_TTL_JITTER = exports.PRODUCT_DETAIL_TTL_MS = exports.PRODUCT_DETAIL_KEY_VERSION = exports.PRODUCT_DETAIL_CACHE = void 0;
 exports.productDetailCacheConfig = productDetailCacheConfig;
-exports.normalizeProductCacheId = normalizeProductCacheId;
+exports.cacheableProductId = cacheableProductId;
 exports.productDetailCacheKey = productDetailCacheKey;
 exports.productDetailTtlMs = productDetailTtlMs;
 exports.parseProductShowcase = parseProductShowcase;
@@ -81,9 +81,11 @@ function productDetailCacheConfig(env = process.env) {
         },
     };
 }
-function normalizeProductCacheId(productId) {
-    const normalized = productId.trim().toLowerCase();
-    return UUID_PATTERN.test(normalized) ? normalized : null;
+// The id is used as given: only a UUID already in lowercase becomes a key. Any
+// other form (upper case, spaces) bypasses the cache, so the response always
+// matches what PostgreSQL returns for that exact id.
+function cacheableProductId(productId) {
+    return UUID_PATTERN.test(productId) ? productId : null;
 }
 function productDetailCacheKey(prefix, productId) {
     return `${prefix}:${exports.PRODUCT_DETAIL_KEY_VERSION}:product-detail:${productId}`;
@@ -247,7 +249,7 @@ function createRedisProductDetailCache(options) {
     return {
         getOrLoad(productId, load) {
             return __awaiter(this, void 0, void 0, function* () {
-                const id = normalizeProductCacheId(productId);
+                const id = cacheableProductId(productId);
                 if (!id) {
                     measurements.cacheRequest(exports.PRODUCT_DETAIL_CACHE, "bypass");
                     return load();
@@ -293,7 +295,7 @@ function createRedisProductDetailCache(options) {
         },
         invalidate(productId, reason) {
             return __awaiter(this, void 0, void 0, function* () {
-                const id = normalizeProductCacheId(productId);
+                const id = cacheableProductId(productId);
                 if (!id) {
                     return;
                 }

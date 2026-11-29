@@ -113,9 +113,11 @@ export function productDetailCacheConfig(
   };
 }
 
-export function normalizeProductCacheId(productId: string): string | null {
-  const normalized = productId.trim().toLowerCase();
-  return UUID_PATTERN.test(normalized) ? normalized : null;
+// The id is used as given: only a UUID already in lowercase becomes a key. Any
+// other form (upper case, spaces) bypasses the cache, so the response always
+// matches what PostgreSQL returns for that exact id.
+export function cacheableProductId(productId: string): string | null {
+  return UUID_PATTERN.test(productId) ? productId : null;
 }
 
 export function productDetailCacheKey(prefix: string, productId: string) {
@@ -321,7 +323,7 @@ export function createRedisProductDetailCache(
 
   return {
     async getOrLoad(productId, load) {
-      const id = normalizeProductCacheId(productId);
+      const id = cacheableProductId(productId);
       if (!id) {
         measurements.cacheRequest(PRODUCT_DETAIL_CACHE, "bypass");
         return load();
@@ -370,7 +372,7 @@ export function createRedisProductDetailCache(
     },
 
     async invalidate(productId, reason) {
-      const id = normalizeProductCacheId(productId);
+      const id = cacheableProductId(productId);
       if (!id) {
         return;
       }

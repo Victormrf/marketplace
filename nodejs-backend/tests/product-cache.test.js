@@ -8,7 +8,7 @@ const {
   createPassthroughProductDetailCache,
   createProductDetailCacheRuntime,
   createRedisProductDetailCache,
-  normalizeProductCacheId,
+  cacheableProductId,
   parseProductShowcase,
   productDetailCacheConfig,
   productDetailCacheKey,
@@ -343,7 +343,7 @@ test("responses are identical with the flag on (miss and hit) and off", async ()
   }
 });
 
-test("invalid ids bypass the cache and upper-case UUIDs are normalized", async () => {
+test("only lowercase UUIDs become keys; anything else bypasses the cache", async () => {
   const client = fakeClient();
   const { cache, metrics } = cacheWith(client);
   let loads = 0;
@@ -352,15 +352,40 @@ test("invalid ids bypass the cache and upper-case UUIDs are normalized", async (
     return null;
   };
 
-  assert.equal(await cache.getOrLoad("not-a-uuid", load), null);
-  assert.equal(await cache.getOrLoad(`${PRODUCT_ID}x`, load), null);
-  assert.equal(loads, 2);
+  for (const id of [
+    "not-a-uuid",
+    `${PRODUCT_ID}x`,
+    PRODUCT_ID.toUpperCase(),
+    ` ${PRODUCT_ID}`,
+  ]) {
+    assert.equal(await cache.getOrLoad(id, load), null);
+  }
+  assert.equal(loads, 4);
   assert.equal(client.calls.length, 0);
-  assert.equal(metrics.count("request", "product_detail", "bypass"), 2);
+  assert.equal(metrics.count("request", "product_detail", "bypass"), 4);
+  assert.equal(cacheableProductId(PRODUCT_ID), PRODUCT_ID);
+  assert.equal(cacheableProductId(PRODUCT_ID.toUpperCase()), null);
+});
 
-  assert.equal(normalizeProductCacheId(PRODUCT_ID.toUpperCase()), PRODUCT_ID);
-  await cache.getOrLoad(` ${PRODUCT_ID.toUpperCase()} `, load);
-  assert.deepEqual(client.calls[0], ["get", KEY]);
+test("an upper-case UUID gets the flag-off response even with the cache filled", async () => {
+  const upper = PRODUCT_ID.toUpperCase();
+  const plain = new ProductService(
+    fakeRepository(),
+    createPassthroughProductDetailCache(),
+  );
+  const client = fakeClient();
+  const { cache, metrics } = cacheWith(client);
+  const repository = fakeRepository();
+  const cached = new ProductService(repository, cache);
+
+  await cached.getProductReadById(PRODUCT_ID);
+  await flushWrites();
+  assert.equal(client.store.has(KEY), true);
+
+  await assert.rejects(plain.getProductReadById(upper), ObjectNotFoundError);
+  await assert.rejects(cached.getProductReadById(upper), ObjectNotFoundError);
+  assert.equal(metrics.count("request", "product_detail", "bypass"), 1);
+  assert.equal(repository.calls.filter((call) => call === "findById").length, 2);
 });
 
 test("404 is not cached and keeps going to the database", async () => {

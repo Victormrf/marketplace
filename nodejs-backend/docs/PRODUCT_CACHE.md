@@ -15,8 +15,9 @@ Cache-aside da vitrine de `GET /products/:productIds` com **um único ID**, atr�
   registro vai para a resposta.
 - Acerto: 1 consulta, o inventário por `productId` (índice único).
 - A resposta é idêntica com a flag ligada ou desligada.
-- Não entram em cache: a variante com vários IDs, IDs que não são UUID
-  (`bypass`) e 404.
+- Não entram em cache: a variante com vários IDs, 404 e qualquer ID que não seja
+  um UUID já em minúsculas, como maiúsculas ou espaços (`bypass`). O ID não é
+  normalizado: a resposta é sempre a do PostgreSQL para o ID exato recebido.
 - Checkout, carrinho e inventário não passam pelo cache.
 
 ## Redis dedicado
@@ -57,8 +58,8 @@ não impede.
 
 ## Chave, TTL e invalidação
 
-- Chave: `<prefixo>:v1:product-detail:<uuid em minúsculas>`. Nenhum dado de
-  sessão, usuário ou papel.
+- Chave: `<prefixo>:v1:product-detail:<uuid>`, só para UUID recebido já em
+  minúsculas. Nenhum dado de sessão, usuário ou papel.
 - TTL: 60 s ± 10% (54–66 s), em milissegundos (`PX`). Acerto não renova o TTL.
 - `DEL` depois que a escrita retorna, em `ProductService.updateProduct`,
   `ProductService.deactivateProduct`, `ReviewService.create` e
