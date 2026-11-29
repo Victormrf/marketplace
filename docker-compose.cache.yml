@@ -1,0 +1,29 @@
+name: marketplace-product-cache
+services:
+  redis:
+    image: redis:7.4.2-alpine
+    command:
+      - redis-server
+      - --appendonly
+      - "no"
+      - --save
+      - ""
+      - --maxmemory
+      - 32mb
+      - --maxmemory-policy
+      - allkeys-lru
+    ports: ["127.0.0.1:6382:6379"]
+    mem_limit: 96m
+    cpus: 0.5
+    restart: "no"
+    stop_grace_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
