@@ -1,7 +1,7 @@
 # Marketplace — roteiro da próxima fase do revamp
 
-Última atualização: 08/11/2026
-Estado atual: **Fases 3, 4 e 5 concluídas, fase 5 no escopo exploratório reduzido aprovado; fases 6 e 7 concluídas; próxima 8.1 — escolha do primeiro endpoint para cache; pendências transversais preservadas**
+Última atualização: 28/11/2026
+Estado atual: **Fases 3, 4 e 5 concluídas, fase 5 no escopo exploratório reduzido aprovado; fases 6 e 7 concluídas; 8.1 concluída; próxima 8.2 — cache-aside do detalhe de produto; pendências transversais preservadas**
 
 ## Objetivo
 
@@ -136,8 +136,8 @@ Ao encerrar um item, registrar brevemente a evidência da validação, marcar `[
 
 **Objetivo:** reduzir o custo dos caminhos de leitura identificados na baseline.
 
-- [ ] 8.1 Escolher um endpoint com ganho mensurável e estabelecer chaves, TTL e regra de invalidação.
-- [ ] 8.2 Implementar cache-aside com comportamento definido para indisponibilidade do cache e contenção de requisições simultâneas.
+- [x] 8.1 Concluída em 28/11/2026: proposta revisada e aprovada pelo orquestrador e pelo responsável. Escolhido o detalhe de produto com um único ID (`GET /products/:productIds`), como experimento atrás de `PRODUCT_DETAIL_CACHE_ENABLED=false`. Cache somente da vitrine (produto, nome da loja e média de avaliações); estoque lido do PostgreSQL a cada resposta, sem invalidação no checkout, carrinho ou inventário. Chave `mkt:cache:v1:product-detail:<productId>` só para UUID válido; 404 não cacheado; TTL de 60 s ± 10%. Invalidação por `DEL` após o commit em edição/desativação de produto e criação/edição de review de produto; mudanças de seller expiram só pelo TTL na primeira versão. Redis dedicado ao cache (porta 6382, `allkeys-lru`, 32 MiB, sem persistência) em Compose próprio, isolado do Redis da fila (`noeviction`); `ioredis` 5.11.1 como dependência direta. Fail-open para o PostgreSQL, readiness sem depender do cache e single-flight em processo. Nenhum `EXPLAIN` executado (PostgreSQL local parado); ganho esperado em consultas evitadas, não comprovado em latência. Ajustes para a 8.2: escritas fora dos services (seed, escala, fixtures) não invalidam, então testes com a flag ligada usam prefixo próprio e limpeza; single-flight libera a entrada em `finally`. Autorização de carga e `EXPLAIN` para a 8.3 seguem pendentes de decisão. Ver [proposta](08-cache/STEP_8_1_CACHE_SELECTION_PROPOSAL.md).
+- [~] 8.2 Implementar cache-aside com comportamento definido para indisponibilidade do cache e contenção de requisições simultâneas.
 - [ ] 8.3 Medir acertos, erros, latência e carga no banco antes/depois; expandir apenas para novos casos justificados.
 
 **Concluída quando:** o ganho e o custo de consistência do cache estão medidos e documentados.
@@ -176,4 +176,4 @@ Ao encerrar um item, registrar brevemente a evidência da validação, marcar `[
 
 ## Próximo handoff
 
-Etapa 8.1 — escolher o primeiro endpoint para cache, com ganho mensurável, chaves, TTL e invalidação definidos antes da implementação. Fase 7 concluída para progressão de deliveries com descoberta recorrente explícita e dois tipos de worker; notificações e outros consumidores ficam para decisões futuras. Preservar contrato v1 e validação transacional: não há promessa de exatamente uma vez ou atomicidade PostgreSQL+Redis; intenção não reconstruível exigirá reavaliar outbox. A fase 5 foi concluída no escopo exploratório reduzido aprovado; qualquer nova rodada exige autorização própria, sem repetir tickets ou estender a exceção de RAM. Pendência transversal 2.7, recuperação de reviews próprias e verificação BACKEND_API_URL em produção na fase 11 preservadas; SSR autenticado continua adiado.
+Etapa 8.2 — implementar o cache-aside do detalhe de produto conforme as decisões D1–D8 da 8.1, atrás da flag desligada por padrão, com fail-open, single-flight, invalidação após commit e Redis dedicado; medições comparativas ficam para a 8.3, cuja autorização de carga ainda será decidida. Fase 7 concluída para progressão de deliveries com descoberta recorrente explícita e dois tipos de worker; notificações e outros consumidores ficam para decisões futuras. Preservar contrato v1 e validação transacional: não há promessa de exatamente uma vez ou atomicidade PostgreSQL+Redis; intenção não reconstruível exigirá reavaliar outbox. A fase 5 foi concluída no escopo exploratório reduzido aprovado; qualquer nova rodada exige autorização própria, sem repetir tickets ou estender a exceção de RAM. Pendência transversal 2.7, recuperação de reviews próprias e verificação BACKEND_API_URL em produção na fase 11 preservadas; SSR autenticado continua adiado.
