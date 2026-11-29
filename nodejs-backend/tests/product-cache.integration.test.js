@@ -2,6 +2,7 @@ const test = require("node:test");
 const { after, before } = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
+const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const redisUrl = new URL(
@@ -63,6 +64,15 @@ function cacheClient(connection = config.connection) {
   const client = new Redis(connection);
   client.on("error", () => {});
   clients.push(client);
+  return client;
+}
+
+// Without an offline queue, commands sent before "ready" are rejected.
+async function readyClient() {
+  const client = cacheClient();
+  if (client.status !== "ready") {
+    await once(client, "ready");
+  }
   return client;
 }
 
@@ -177,27 +187,31 @@ async function removeFixtures() {
 let admin;
 
 before(async () => {
-  admin = cacheClient();
-  await admin.ping();
+  admin = await readyClient();
   await removeFixtures();
   await createFixtures();
 });
 
 after(async () => {
-  await removeFixtures();
-  const leftovers = await admin.keys(`${PREFIX}:*`);
-  if (leftovers.length > 0) {
-    await admin.del(...leftovers);
+  try {
+    await removeFixtures();
+    if (admin) {
+      const leftovers = await admin.keys(`${PREFIX}:*`);
+      if (leftovers.length > 0) {
+        await admin.del(...leftovers);
+      }
+      assert.equal((await admin.keys(`${PREFIX}:*`)).length, 0);
+    }
+  } finally {
+    for (const client of clients) {
+      client.disconnect();
+    }
+    await prisma.$disconnect();
   }
-  assert.equal((await admin.keys(`${PREFIX}:*`)).length, 0);
-  for (const client of clients) {
-    client.disconnect();
-  }
-  await prisma.$disconnect();
 });
 
 test("miss stores the showcase in Redis and the next read is a hit", async () => {
-  const { products, calls } = services(cacheClient());
+  const { products, calls } = services(await readyClient());
 
   const miss = await products.getProductReadById(ids.product);
   await waitForKey(admin);
@@ -236,7 +250,7 @@ test("miss stores the showcase in Redis and the next read is a hit", async () =>
 });
 
 test("editing the product invalidates the cached showcase", async () => {
-  const { products } = services(cacheClient());
+  const { products } = services(await readyClient());
 
   await products.getProductReadById(ids.product);
   await waitForKey(admin);
@@ -255,7 +269,7 @@ test("editing the product invalidates the cached showcase", async () => {
 });
 
 test("updating a product review invalidates the cached average rating", async () => {
-  const { products, reviews, calls } = services(cacheClient());
+  const { products, reviews, calls } = services(await readyClient());
 
   const before = await products.getProductReadById(ids.product);
   await waitForKey(admin);
@@ -276,8 +290,7 @@ test("updating a product review invalidates the cached average rating", async ()
 });
 
 test("a stopped Redis fails open to PostgreSQL during a read", async () => {
-  const live = cacheClient();
-  await live.ping();
+  const live = await readyClient();
   const { products: before } = services(live);
   const expected = await before.getProductReadById(ids.product);
   await waitForKey(admin);
