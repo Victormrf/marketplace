@@ -116,9 +116,28 @@ testes de integração da fila, para não exigir o Redis do cache em toda execu�
 
 ## Limites
 
-- Ganho esperado em consultas evitadas; latência e carga são medidas na 8.3.
+- Ganho medido em consultas evitadas (ver abaixo); latência em escala ainda não
+  foi medida.
 - Sem atomicidade PostgreSQL+Redis: uma invalidação perdida fica defasada até o
   TTL. Na mesma instância, um miss que leu o banco antes de uma invalidação não
   grava o valor (geração por chave) e novas leituras não se juntam a ele. Entre
   instâncias diferentes essa corrida continua possível, limitada ao TTL.
 - Single-flight é por processo; com várias instâncias, cada uma faz sua leitura.
+
+## Resultados medidos na 8.3
+
+Em `marketplace_dev`, sem carga, uma amostra por caso. Detalhes em
+[STEP_8_3_CACHE_MEASUREMENT_SUMMARY.md](../../architecture-revamp/08-cache/STEP_8_3_CACHE_MEASUREMENT_SUMMARY.md).
+
+| Medida | Resultado |
+| --- | --- |
+| Comandos SQL por request (`marketplace_prisma_queries_total`) | 4 sem cache, 4 no miss e 1 no acerto. As "2 consultas" acima são chamadas Prisma; o `findFirst` com relações emite 3 comandos |
+| Edição com o Redis de pé | GET seguinte já com o valor novo |
+| Invalidação perdida (escritor sem conexão) | Valor antigo servido por 63,2 s, com 62,3 s de TTL restante na edição |
+| Redis parado durante a edição | Nenhuma defasagem: sem persistência, o Redis volta vazio |
+| Redis parado durante leituras | Todas as respostas 200; resultado `error` no contador |
+| Volta do cache após uma queda de ~5 s | Primeiro acerto 270 ms depois de o Redis ficar saudável |
+| Memória do Redis do cache | ~1,1 MiB usados de 32 MiB; container ~4,6 MiB |
+
+Latência, oráculo SQL e recursos em `marketplace_scale` não foram medidos: as rodadas
+dependem de uma mudança no harness ainda não aprovada.
