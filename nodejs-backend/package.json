@@ -72,7 +72,8 @@
     "test:delivery-discovery": "node --test tests/delivery-discovery.test.js",
     "test:delivery-discovery:integration": "node --test --test-concurrency=1 tests/delivery-discovery.integration.test.js",
     "test:product-cache": "npm run build && node --test tests/product-cache.test.js",
-    "test:product-cache:integration": "npm run build && node --test --test-concurrency=1 tests/product-cache.integration.test.js"
+    "test:product-cache:integration": "npm run build && node --test --test-concurrency=1 tests/product-cache.integration.test.js",
+    "test:provider-scenarios": "npm run build && node --test tests/provider-scenarios.test.js"
   },
   "keywords": [],
   "author": "",

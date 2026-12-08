@@ -13,6 +13,7 @@ const testFiles = [
   "tests/cart.integration.test.js",
   "tests/checkout.integration.test.js",
   "tests/orders.integration.test.js",
+  "tests/provider-scenarios.test.js",
   "tests/payments.integration.test.js",
   "tests/refunds.integration.test.js",
   "tests/delivery-progression.test.js",
