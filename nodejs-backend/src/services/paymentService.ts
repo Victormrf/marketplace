@@ -4,7 +4,7 @@ import {
   type PaymentAttemptRecord,
 } from "../repositories/paymentAttemptRepository";
 import {
-  DevPaymentProvider,
+  paymentProvider,
   PaymentProviderDefinitiveError,
   type PaymentProvider,
 } from "../providers/paymentProvider";
@@ -60,7 +60,7 @@ function failureText(value: unknown, field: string): string | undefined {
 export class PaymentService {
   constructor(
     private readonly repository = new PaymentAttemptRepository(),
-    private readonly provider: PaymentProvider = new DevPaymentProvider(),
+    private readonly provider: PaymentProvider = paymentProvider,
   ) {}
   private async customerId(userId: string) {
     const profile = await customerRepository.findByUserId(userId);

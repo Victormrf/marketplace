@@ -44,7 +44,7 @@ function normalizeReason(value) {
     return result || null;
 }
 class RefundService {
-    constructor(repository = new refundRepository_1.RefundRepository(), provider = new refundProvider_1.DevRefundProvider()) {
+    constructor(repository = new refundRepository_1.RefundRepository(), provider = refundProvider_1.refundProvider) {
         this.repository = repository;
         this.provider = provider;
     }

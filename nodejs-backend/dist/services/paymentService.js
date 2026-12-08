@@ -49,7 +49,7 @@ function failureText(value, field) {
     return normalized || undefined;
 }
 class PaymentService {
-    constructor(repository = new paymentAttemptRepository_1.PaymentAttemptRepository(), provider = new paymentProvider_1.DevPaymentProvider()) {
+    constructor(repository = new paymentAttemptRepository_1.PaymentAttemptRepository(), provider = paymentProvider_1.paymentProvider) {
         this.repository = repository;
         this.provider = provider;
     }
