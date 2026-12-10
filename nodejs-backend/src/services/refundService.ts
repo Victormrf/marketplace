@@ -5,7 +5,7 @@ import {
   type RefundRecord,
 } from "../repositories/refundRepository";
 import {
-  DevRefundProvider,
+  refundProvider,
   RefundProviderDeclinedError,
   RefundProviderDefinitiveError,
   type RefundProvider,
@@ -61,7 +61,7 @@ function normalizeReason(value: unknown): string | null {
 export class RefundService {
   constructor(
     private readonly repository = new RefundRepository(),
-    private readonly provider: RefundProvider = new DevRefundProvider(),
+    private readonly provider: RefundProvider = refundProvider,
   ) {}
 
   private async customerId(userId: string): Promise<string> {
