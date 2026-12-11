@@ -1,6 +1,10 @@
 import { PaymentMethod, PaymentAttemptStatus } from "@prisma/client";
 import { Router } from "express";
 import { authMiddleware } from "../middlewares/authMiddleware";
+import {
+  paymentProviderErrorResponse,
+  sendProviderErrorResponse,
+} from "./providerErrorResponse";
 import { PaymentService } from "../services/paymentService";
 import type { PaymentAttemptReadFilters } from "../types/payment";
 import {
@@ -61,7 +65,10 @@ function filters(q: Record<string, unknown>): PaymentAttemptReadFilters {
 }
 function handle(
   error: unknown,
-  res: { status: (code: number) => { json: (body: unknown) => void } },
+  res: {
+    setHeader: (name: string, value: string) => unknown;
+    status: (code: number) => { json: (body: unknown) => void };
+  },
 ) {
   if (error instanceof ValidationError)
     return res.status(400).json({ error: error.message });
@@ -71,6 +78,8 @@ function handle(
     return res.status(404).json({ error: error.message });
   if (error instanceof ConflictError)
     return res.status(409).json({ error: error.message });
+  const provider = paymentProviderErrorResponse(error);
+  if (provider) return sendProviderErrorResponse(res, provider);
   return res.status(500).json({ error: "Internal Server Error" });
 }
 

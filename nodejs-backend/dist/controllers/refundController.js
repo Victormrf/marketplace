@@ -13,6 +13,7 @@ exports.refundRoutes = void 0;
 const client_1 = require("@prisma/client");
 const express_1 = require("express");
 const authMiddleware_1 = require("../middlewares/authMiddleware");
+const providerErrorResponse_1 = require("./providerErrorResponse");
 const refundService_1 = require("../services/refundService");
 const customErrors_1 = require("../utils/customErrors");
 exports.refundRoutes = (0, express_1.Router)();
@@ -57,6 +58,9 @@ function handle(error, res) {
         return res.status(404).json({ error: error.message });
     if (error instanceof customErrors_1.ConflictError)
         return res.status(409).json({ error: error.message });
+    const provider = (0, providerErrorResponse_1.refundProviderErrorResponse)(error);
+    if (provider)
+        return (0, providerErrorResponse_1.sendProviderErrorResponse)(res, provider);
     return res.status(500).json({ error: "Internal Server Error" });
 }
 exports.refundRoutes.post("/payment-attempts/:paymentAttemptId/refunds", authMiddleware_1.authMiddleware, (req, res) => __awaiter(void 0, void 0, void 0, function* () {
