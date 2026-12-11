@@ -54,6 +54,9 @@ const events = [
   "cache.operation.failed",
   "cache.invalidation.failed",
   "cache.connection.failed",
+  "provider.circuit.opened",
+  "provider.circuit.half_opened",
+  "provider.circuit.closed",
 ] as const;
 type LogEvent = (typeof events)[number];
 
@@ -69,6 +72,7 @@ type LogContext = {
   jobOutcome?: "applied" | "ignored";
   attempt?: number;
   count?: number;
+  provider?: "payment" | "refund";
 };
 
 type LogRecord = {
@@ -131,6 +135,9 @@ function safeContext(input: LogContext): LogContext {
   }
   if (input.jobOutcome === "applied" || input.jobOutcome === "ignored") {
     result.jobOutcome = input.jobOutcome;
+  }
+  if (input.provider === "payment" || input.provider === "refund") {
+    result.provider = input.provider;
   }
   for (const field of ["attempt", "count"] as const) {
     if (Number.isSafeInteger(input[field]) && input[field]! >= 0) {

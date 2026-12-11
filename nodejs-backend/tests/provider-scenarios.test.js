@@ -7,7 +7,6 @@ const {
   PaymentProviderDefinitiveError,
   PaymentProviderUnavailableError,
   PaymentProviderUnknownResultError,
-  createPaymentProvider,
 } = require("../dist/providers/paymentProvider.js");
 const {
   DevRefundProvider,
@@ -15,8 +14,17 @@ const {
   RefundProviderDefinitiveError,
   RefundProviderUnavailableError,
   RefundProviderUnknownResultError,
-  createRefundProvider,
 } = require("../dist/providers/refundProvider.js");
+const {
+  createPaymentProvider,
+  createRefundProvider,
+} = require("../dist/providers/providerFactories.js");
+const {
+  ResilientPaymentProvider,
+} = require("../dist/providers/resilientPaymentProvider.js");
+const {
+  ResilientRefundProvider,
+} = require("../dist/providers/resilientRefundProvider.js");
 const {
   DEFAULT_SIMULATED_HANG_MS,
   DEFAULT_SIMULATED_LATENCY_MS,
@@ -337,7 +345,7 @@ test("production refuses any scenario other than success", () => {
   );
 });
 
-test("factories build simulators with the configured plan and timings", async () => {
+test("factories wrap simulators built with the configured plan and timings", async () => {
   const config = providerScenarioConfig({
     PAYMENT_PROVIDER_SCENARIO: "slow,decline",
     REFUND_PROVIDER_SCENARIO: "hang",
@@ -346,11 +354,19 @@ test("factories build simulators with the configured plan and timings", async ()
   });
   const { waits, wait } = recordingWait();
 
-  const payment = createPaymentProvider(config, wait);
-  const refund = createRefundProvider(config, wait);
+  const payment = createPaymentProvider({
+    scenarios: config,
+    simulatorWait: wait,
+  });
+  const refund = createRefundProvider({
+    scenarios: config,
+    simulatorWait: wait,
+  });
 
-  assert.ok(payment instanceof DevPaymentProvider);
-  assert.ok(refund instanceof DevRefundProvider);
+  assert.ok(payment instanceof ResilientPaymentProvider);
+  assert.ok(refund instanceof ResilientRefundProvider);
+  assert.ok(payment.inner instanceof DevPaymentProvider);
+  assert.ok(refund.inner instanceof DevRefundProvider);
 
   await payment.createAttempt(paymentInput);
   await assert.rejects(
@@ -363,15 +379,19 @@ test("factories build simulators with the configured plan and timings", async ()
   );
 
   assert.deepEqual(waits, [40, 70]);
-  assert.deepEqual(payment.calls, [
+  assert.deepEqual(payment.inner.calls, [
     { scenario: "slow" },
     { scenario: "decline" },
   ]);
 });
 
 test("factories without variables return success simulators", async () => {
-  const payment = createPaymentProvider(providerScenarioConfig({}));
-  const refund = createRefundProvider(providerScenarioConfig({}));
+  const payment = createPaymentProvider({
+    scenarios: providerScenarioConfig({}),
+  });
+  const refund = createRefundProvider({
+    scenarios: providerScenarioConfig({}),
+  });
 
   assert.equal(
     (await payment.createAttempt(paymentInput)).providerReference,
@@ -381,7 +401,7 @@ test("factories without variables return success simulators", async () => {
     (await refund.createRefund(refundInput)).providerReference,
     `dev_refund_${digest(refundInput.refundId)}`,
   );
-  assert.deepEqual(payment.calls, [{ scenario: "success" }]);
+  assert.deepEqual(payment.inner.calls, [{ scenario: "success" }]);
 });
 
 test("module load builds the default instances and refuses faults in production", () => {
@@ -389,9 +409,10 @@ test("module load builds the default instances and refuses faults in production"
   const script = [
     'const payment = require("./dist/providers/paymentProvider.js");',
     'const refund = require("./dist/providers/refundProvider.js");',
+    'const factories = require("./dist/providers/providerFactories.js");',
     "console.log(JSON.stringify([",
-    "  payment.paymentProvider instanceof payment.DevPaymentProvider,",
-    "  refund.refundProvider instanceof refund.DevRefundProvider,",
+    "  factories.paymentProvider.inner instanceof payment.DevPaymentProvider,",
+    "  factories.refundProvider.inner instanceof refund.DevRefundProvider,",
     "]));",
   ].join("\n");
   const run = (env) =>

@@ -13,6 +13,7 @@ exports.RefundService = void 0;
 const client_1 = require("@prisma/client");
 const customerRepository_1 = require("../repositories/customerRepository");
 const refundRepository_1 = require("../repositories/refundRepository");
+const providerFactories_1 = require("../providers/providerFactories");
 const refundProvider_1 = require("../providers/refundProvider");
 const customErrors_1 = require("../utils/customErrors");
 function toDto(record) {
@@ -44,7 +45,7 @@ function normalizeReason(value) {
     return result || null;
 }
 class RefundService {
-    constructor(repository = new refundRepository_1.RefundRepository(), provider = refundProvider_1.refundProvider) {
+    constructor(repository = new refundRepository_1.RefundRepository(), provider = providerFactories_1.refundProvider) {
         this.repository = repository;
         this.provider = provider;
     }

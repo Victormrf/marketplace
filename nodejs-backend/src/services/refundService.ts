@@ -4,8 +4,8 @@ import {
   RefundRepository,
   type RefundRecord,
 } from "../repositories/refundRepository";
+import { refundProvider } from "../providers/providerFactories";
 import {
-  refundProvider,
   RefundProviderDeclinedError,
   RefundProviderDefinitiveError,
   type RefundProvider,

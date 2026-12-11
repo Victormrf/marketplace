@@ -3,13 +3,11 @@ import type { PaymentMethod } from "@prisma/client";
 import {
   DEFAULT_SIMULATED_HANG_MS,
   DEFAULT_SIMULATED_LATENCY_MS,
-  providerScenarioConfig,
   realWait,
   ScenarioSequence,
 } from "./simulatedScenarios";
 import type {
   PaymentProviderScenario,
-  ProviderScenarioConfig,
   ScenarioPlan,
   SimulatedProviderCall,
   SimulatedProviderTiming,
@@ -51,6 +49,17 @@ export class PaymentProviderUnavailableError extends Error {
     if (cause !== undefined) {
       (this as Error & { cause?: unknown }).cause = cause;
     }
+  }
+}
+
+/** The circuit breaker rejected the call without reaching the provider. */
+export class PaymentProviderCircuitOpenError extends Error {
+  readonly retryAfterMs: number;
+
+  constructor(retryAfterMs: number) {
+    super("Payment provider circuit is open");
+    this.name = "PaymentProviderCircuitOpenError";
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -135,18 +144,3 @@ export class DevPaymentProvider implements PaymentProvider {
     return { provider: "DEV_SIMULATOR", providerReference: `dev_${digest}` };
   }
 }
-
-export function createPaymentProvider(
-  config: ProviderScenarioConfig = providerScenarioConfig(),
-  wait: SimulatedWait = realWait,
-): DevPaymentProvider {
-  return new DevPaymentProvider({
-    scenario: config.payment,
-    latencyMs: config.latencyMs,
-    hangMs: config.hangMs,
-    wait,
-  });
-}
-
-/** Built once at module load from the environment; services use it by default. */
-export const paymentProvider: PaymentProvider = createPaymentProvider();

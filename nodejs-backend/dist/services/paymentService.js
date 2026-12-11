@@ -12,6 +12,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.PaymentService = void 0;
 const client_1 = require("@prisma/client");
 const paymentAttemptRepository_1 = require("../repositories/paymentAttemptRepository");
+const providerFactories_1 = require("../providers/providerFactories");
 const paymentProvider_1 = require("../providers/paymentProvider");
 const customerRepository_1 = require("../repositories/customerRepository");
 const customErrors_1 = require("../utils/customErrors");
@@ -49,7 +50,7 @@ function failureText(value, field) {
     return normalized || undefined;
 }
 class PaymentService {
-    constructor(repository = new paymentAttemptRepository_1.PaymentAttemptRepository(), provider = paymentProvider_1.paymentProvider) {
+    constructor(repository = new paymentAttemptRepository_1.PaymentAttemptRepository(), provider = providerFactories_1.paymentProvider) {
         this.repository = repository;
         this.provider = provider;
     }
