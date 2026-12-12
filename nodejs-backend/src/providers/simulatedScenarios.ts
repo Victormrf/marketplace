@@ -6,6 +6,7 @@ export const PAYMENT_PROVIDER_SCENARIOS = [
   "hang",
   "decline",
   "unknown",
+  "unknown_after_processing",
   "unavailable",
 ] as const;
 
@@ -16,6 +17,7 @@ export const REFUND_PROVIDER_SCENARIOS = [
   "decline",
   "definitive_failure",
   "unknown",
+  "unknown_after_processing",
   "unavailable",
 ] as const;
 
@@ -44,10 +46,70 @@ export const realWait: SimulatedWait = (ms) =>
     setTimeout(resolve, ms);
   });
 
+/**
+ * In-memory record of what the simulated provider actually processed, by
+ * identity (paymentAttemptId or refundId). Processing the same identity again
+ * returns the stored reference without a second effect, like an idempotent
+ * provider. Share one ledger between simulators to model a provider that
+ * recovers after failing.
+ */
+export class ProcessingLedger {
+  private readonly entries = new Map<
+    string,
+    { providerReference: string; processed: number; requested: number }
+  >();
+
+  process(identity: string, makeReference: () => string): string {
+    const existing = this.entries.get(identity);
+
+    if (existing) {
+      existing.requested += 1;
+      return existing.providerReference;
+    }
+
+    const providerReference = makeReference();
+
+    this.entries.set(identity, {
+      providerReference,
+      processed: 1,
+      requested: 1,
+    });
+
+    return providerReference;
+  }
+
+  /** Effective processings for one identity: 0 or 1. */
+  processedCount(identity: string): number {
+    return this.entries.get(identity)?.processed ?? 0;
+  }
+
+  /** Requests that reached processing for one identity, repeats included. */
+  requestedCount(identity: string): number {
+    return this.entries.get(identity)?.requested ?? 0;
+  }
+
+  referenceFor(identity: string): string | null {
+    return this.entries.get(identity)?.providerReference ?? null;
+  }
+
+  /** Total effective processings across all identities. */
+  get totalProcessed(): number {
+    let total = 0;
+
+    for (const entry of this.entries.values()) {
+      total += entry.processed;
+    }
+
+    return total;
+  }
+}
+
 export type SimulatedProviderTiming = {
   latencyMs?: number;
   hangMs?: number;
   wait?: SimulatedWait;
+  /** Shared processing record; each simulator creates its own by default. */
+  ledger?: ProcessingLedger;
 };
 
 /** Holds the plan and the record of calls shared by the payment and refund simulators. */

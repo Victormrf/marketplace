@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ScenarioSequence = exports.realWait = exports.MAX_SCENARIO_SEQUENCE_LENGTH = exports.MAX_SIMULATED_HANG_MS = exports.MAX_SIMULATED_LATENCY_MS = exports.DEFAULT_SIMULATED_HANG_MS = exports.DEFAULT_SIMULATED_LATENCY_MS = exports.REFUND_PROVIDER_SCENARIOS = exports.PAYMENT_PROVIDER_SCENARIOS = void 0;
+exports.ScenarioSequence = exports.ProcessingLedger = exports.realWait = exports.MAX_SCENARIO_SEQUENCE_LENGTH = exports.MAX_SIMULATED_HANG_MS = exports.MAX_SIMULATED_LATENCY_MS = exports.DEFAULT_SIMULATED_HANG_MS = exports.DEFAULT_SIMULATED_LATENCY_MS = exports.REFUND_PROVIDER_SCENARIOS = exports.PAYMENT_PROVIDER_SCENARIOS = void 0;
 exports.providerScenarioConfig = providerScenarioConfig;
 const customErrors_1 = require("../utils/customErrors");
 exports.PAYMENT_PROVIDER_SCENARIOS = [
@@ -9,6 +9,7 @@ exports.PAYMENT_PROVIDER_SCENARIOS = [
     "hang",
     "decline",
     "unknown",
+    "unknown_after_processing",
     "unavailable",
 ];
 exports.REFUND_PROVIDER_SCENARIOS = [
@@ -18,6 +19,7 @@ exports.REFUND_PROVIDER_SCENARIOS = [
     "decline",
     "definitive_failure",
     "unknown",
+    "unknown_after_processing",
     "unavailable",
 ];
 exports.DEFAULT_SIMULATED_LATENCY_MS = 2000;
@@ -29,6 +31,55 @@ const realWait = (ms) => new Promise((resolve) => {
     setTimeout(resolve, ms);
 });
 exports.realWait = realWait;
+/**
+ * In-memory record of what the simulated provider actually processed, by
+ * identity (paymentAttemptId or refundId). Processing the same identity again
+ * returns the stored reference without a second effect, like an idempotent
+ * provider. Share one ledger between simulators to model a provider that
+ * recovers after failing.
+ */
+class ProcessingLedger {
+    constructor() {
+        this.entries = new Map();
+    }
+    process(identity, makeReference) {
+        const existing = this.entries.get(identity);
+        if (existing) {
+            existing.requested += 1;
+            return existing.providerReference;
+        }
+        const providerReference = makeReference();
+        this.entries.set(identity, {
+            providerReference,
+            processed: 1,
+            requested: 1,
+        });
+        return providerReference;
+    }
+    /** Effective processings for one identity: 0 or 1. */
+    processedCount(identity) {
+        var _a, _b;
+        return (_b = (_a = this.entries.get(identity)) === null || _a === void 0 ? void 0 : _a.processed) !== null && _b !== void 0 ? _b : 0;
+    }
+    /** Requests that reached processing for one identity, repeats included. */
+    requestedCount(identity) {
+        var _a, _b;
+        return (_b = (_a = this.entries.get(identity)) === null || _a === void 0 ? void 0 : _a.requested) !== null && _b !== void 0 ? _b : 0;
+    }
+    referenceFor(identity) {
+        var _a, _b;
+        return (_b = (_a = this.entries.get(identity)) === null || _a === void 0 ? void 0 : _a.providerReference) !== null && _b !== void 0 ? _b : null;
+    }
+    /** Total effective processings across all identities. */
+    get totalProcessed() {
+        let total = 0;
+        for (const entry of this.entries.values()) {
+            total += entry.processed;
+        }
+        return total;
+    }
+}
+exports.ProcessingLedger = ProcessingLedger;
 /** Holds the plan and the record of calls shared by the payment and refund simulators. */
 class ScenarioSequence {
     constructor(plan) {

@@ -3,6 +3,7 @@ import type { PaymentMethod } from "@prisma/client";
 import {
   DEFAULT_SIMULATED_HANG_MS,
   DEFAULT_SIMULATED_LATENCY_MS,
+  ProcessingLedger,
   realWait,
   ScenarioSequence,
 } from "./simulatedScenarios";
@@ -90,12 +91,19 @@ export class DevPaymentProvider implements PaymentProvider {
   private readonly latencyMs: number;
   private readonly hangMs: number;
   private readonly wait: SimulatedWait;
+  readonly ledger: ProcessingLedger;
 
   constructor(options: DevPaymentProviderOptions = {}) {
     this.sequence = new ScenarioSequence(options.scenario ?? "success");
     this.latencyMs = options.latencyMs ?? DEFAULT_SIMULATED_LATENCY_MS;
     this.hangMs = options.hangMs ?? DEFAULT_SIMULATED_HANG_MS;
     this.wait = options.wait ?? realWait;
+    this.ledger = options.ledger ?? new ProcessingLedger();
+  }
+
+  /** Effective processings recorded for one paymentAttemptId: 0 or 1. */
+  processedCount(paymentAttemptId: string): number {
+    return this.ledger.processedCount(paymentAttemptId);
   }
 
   get callCount(): number {
@@ -129,6 +137,11 @@ export class DevPaymentProvider implements PaymentProvider {
         throw new PaymentProviderUnknownResultError(
           "Payment provider did not respond",
         );
+      case "unknown_after_processing":
+        this.process(input);
+        throw new PaymentProviderUnknownResultError(
+          "Payment provider processed the request but the answer was lost",
+        );
       case "slow":
         await this.wait(this.latencyMs);
         break;
@@ -136,11 +149,21 @@ export class DevPaymentProvider implements PaymentProvider {
         break;
     }
 
-    const digest = createHash("sha256")
-      .update(input.paymentAttemptId)
-      .digest("hex")
-      .slice(0, 24);
+    return {
+      provider: "DEV_SIMULATOR",
+      providerReference: this.process(input),
+    };
+  }
 
-    return { provider: "DEV_SIMULATOR", providerReference: `dev_${digest}` };
+  /** Idempotent by paymentAttemptId: a repeat returns the same reference. */
+  private process(input: PaymentProviderAttemptInput): string {
+    return this.ledger.process(input.paymentAttemptId, () => {
+      const digest = createHash("sha256")
+        .update(input.paymentAttemptId)
+        .digest("hex")
+        .slice(0, 24);
+
+      return `dev_${digest}`;
+    });
   }
 }

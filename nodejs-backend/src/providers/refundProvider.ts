@@ -3,6 +3,7 @@ import type { Currency } from "@prisma/client";
 import {
   DEFAULT_SIMULATED_HANG_MS,
   DEFAULT_SIMULATED_LATENCY_MS,
+  ProcessingLedger,
   realWait,
   ScenarioSequence,
 } from "./simulatedScenarios";
@@ -92,12 +93,19 @@ export class DevRefundProvider implements RefundProvider {
   private readonly latencyMs: number;
   private readonly hangMs: number;
   private readonly wait: SimulatedWait;
+  readonly ledger: ProcessingLedger;
 
   constructor(options: DevRefundProviderOptions = {}) {
     this.sequence = new ScenarioSequence(options.scenario ?? "success");
     this.latencyMs = options.latencyMs ?? DEFAULT_SIMULATED_LATENCY_MS;
     this.hangMs = options.hangMs ?? DEFAULT_SIMULATED_HANG_MS;
     this.wait = options.wait ?? realWait;
+    this.ledger = options.ledger ?? new ProcessingLedger();
+  }
+
+  /** Effective processings recorded for one refundId: 0 or 1. */
+  processedCount(refundId: string): number {
+    return this.ledger.processedCount(refundId);
   }
 
   get callCount(): number {
@@ -135,6 +143,11 @@ export class DevRefundProvider implements RefundProvider {
         throw new RefundProviderUnknownResultError(
           "Refund provider did not respond",
         );
+      case "unknown_after_processing":
+        this.process(input);
+        throw new RefundProviderUnknownResultError(
+          "Refund provider processed the request but the answer was lost",
+        );
       case "slow":
         await this.wait(this.latencyMs);
         break;
@@ -142,14 +155,21 @@ export class DevRefundProvider implements RefundProvider {
         break;
     }
 
-    const digest = createHash("sha256")
-      .update(input.refundId)
-      .digest("hex")
-      .slice(0, 24);
-
     return {
       provider: "DEV_SIMULATOR",
-      providerReference: `dev_refund_${digest}`,
+      providerReference: this.process(input),
     };
+  }
+
+  /** Idempotent by refundId: a repeat returns the same reference. */
+  private process(input: RefundProviderInput): string {
+    return this.ledger.process(input.refundId, () => {
+      const digest = createHash("sha256")
+        .update(input.refundId)
+        .digest("hex")
+        .slice(0, 24);
+
+      return `dev_refund_${digest}`;
+    });
   }
 }

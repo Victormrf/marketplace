@@ -64,11 +64,16 @@ class RefundProviderCircuitOpenError extends Error {
 exports.RefundProviderCircuitOpenError = RefundProviderCircuitOpenError;
 class DevRefundProvider {
     constructor(options = {}) {
-        var _a, _b, _c, _d;
+        var _a, _b, _c, _d, _e;
         this.sequence = new simulatedScenarios_1.ScenarioSequence((_a = options.scenario) !== null && _a !== void 0 ? _a : "success");
         this.latencyMs = (_b = options.latencyMs) !== null && _b !== void 0 ? _b : simulatedScenarios_1.DEFAULT_SIMULATED_LATENCY_MS;
         this.hangMs = (_c = options.hangMs) !== null && _c !== void 0 ? _c : simulatedScenarios_1.DEFAULT_SIMULATED_HANG_MS;
         this.wait = (_d = options.wait) !== null && _d !== void 0 ? _d : simulatedScenarios_1.realWait;
+        this.ledger = (_e = options.ledger) !== null && _e !== void 0 ? _e : new simulatedScenarios_1.ProcessingLedger();
+    }
+    /** Effective processings recorded for one refundId: 0 or 1. */
+    processedCount(refundId) {
+        return this.ledger.processedCount(refundId);
     }
     get callCount() {
         return this.sequence.callCount;
@@ -91,20 +96,29 @@ class DevRefundProvider {
                 case "hang":
                     yield this.wait(this.hangMs);
                     throw new RefundProviderUnknownResultError("Refund provider did not respond");
+                case "unknown_after_processing":
+                    this.process(input);
+                    throw new RefundProviderUnknownResultError("Refund provider processed the request but the answer was lost");
                 case "slow":
                     yield this.wait(this.latencyMs);
                     break;
                 case "success":
                     break;
             }
+            return {
+                provider: "DEV_SIMULATOR",
+                providerReference: this.process(input),
+            };
+        });
+    }
+    /** Idempotent by refundId: a repeat returns the same reference. */
+    process(input) {
+        return this.ledger.process(input.refundId, () => {
             const digest = (0, crypto_1.createHash)("sha256")
                 .update(input.refundId)
                 .digest("hex")
                 .slice(0, 24);
-            return {
-                provider: "DEV_SIMULATOR",
-                providerReference: `dev_refund_${digest}`,
-            };
+            return `dev_refund_${digest}`;
         });
     }
 }
