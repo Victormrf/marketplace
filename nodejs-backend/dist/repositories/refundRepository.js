@@ -71,6 +71,27 @@ class RefundRepository {
             }));
         });
     }
+    /**
+     * PROCESSING refunds created before the cutoff, oldest first, in keyset
+     * pages. Read-only; no row is locked.
+     */
+    findReconcilable(createdBefore, after, take) {
+        return __awaiter(this, void 0, void 0, function* () {
+            return db_1.default.refund.findMany({
+                where: Object.assign({ status: "PROCESSING", createdAt: { lt: createdBefore } }, (after
+                    ? {
+                        OR: [
+                            { createdAt: { gt: after.createdAt } },
+                            { createdAt: after.createdAt, id: { gt: after.id } },
+                        ],
+                    }
+                    : {})),
+                select: { id: true, createdAt: true },
+                orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+                take,
+            });
+        });
+    }
     findById(id) {
         return __awaiter(this, void 0, void 0, function* () {
             return db_1.default.refund.findUnique({ where: { id }, select: refundSelect });
@@ -177,8 +198,16 @@ class RefundRepository {
                     where: { id, providerReference: null },
                     data: { providerReference },
                 });
-                if (result.count !== 1)
+                if (result.count !== 1) {
+                    // A concurrent writer won; the same reference is the same outcome.
+                    const winner = yield tx.refund.findUniqueOrThrow({
+                        where: { id },
+                        select: refundSelect,
+                    });
+                    if (winner.providerReference === providerReference)
+                        return winner;
                     throw new customErrors_1.ConflictError("Refund reference changed concurrently");
+                }
                 return tx.refund.findUniqueOrThrow({
                     where: { id },
                     select: refundSelect,

@@ -4,6 +4,10 @@ import type {
   CreatePaymentAttemptInput,
   PaymentAttemptReadFilters,
 } from "../types/payment";
+import type {
+  ReconciliationCandidate,
+  ReconciliationCursor,
+} from "../types/reconciliation";
 import { ConflictError } from "../utils/customErrors";
 
 const paymentSelect = {
@@ -62,6 +66,34 @@ export class PaymentAttemptRepository {
       beforeOrderConfirmation?: () => Promise<void> | void;
     } = {},
   ) {}
+  /**
+   * CREATED attempts without a provider reference created before the cutoff,
+   * oldest first, in keyset pages. Read-only; no row is locked.
+   */
+  async findReconcilable(
+    createdBefore: Date,
+    after: ReconciliationCursor | null,
+    take: number,
+  ): Promise<ReconciliationCandidate[]> {
+    return prisma.paymentAttempt.findMany({
+      where: {
+        status: "CREATED",
+        providerReference: null,
+        createdAt: { lt: createdBefore },
+        ...(after
+          ? {
+              OR: [
+                { createdAt: { gt: after.createdAt } },
+                { createdAt: after.createdAt, id: { gt: after.id } },
+              ],
+            }
+          : {}),
+      },
+      select: { id: true, createdAt: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take,
+    });
+  }
   async findById(id: string): Promise<PaymentAttemptRecord | null> {
     return prisma.paymentAttempt.findUnique({
       where: { id },
@@ -194,10 +226,17 @@ export class PaymentAttemptRepository {
         where: { id, providerReference: null },
         data: { providerReference },
       });
-      if (result.count !== 1)
+      if (result.count !== 1) {
+        // A concurrent writer won; the same reference is the same outcome.
+        const winner = await tx.paymentAttempt.findUniqueOrThrow({
+          where: { id },
+          select: paymentSelect,
+        });
+        if (winner.providerReference === providerReference) return winner;
         throw new ConflictError(
           "Payment attempt reference changed concurrently",
         );
+      }
       return tx.paymentAttempt.findUniqueOrThrow({
         where: { id },
         select: paymentSelect,

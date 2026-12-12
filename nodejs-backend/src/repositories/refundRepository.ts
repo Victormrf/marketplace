@@ -1,6 +1,10 @@
 import type { Prisma, RefundStatus } from "@prisma/client";
 import prisma from "../config/db";
 import type { CreateRefundInput, RefundReadFilters } from "../types/refund";
+import type {
+  ReconciliationCandidate,
+  ReconciliationCursor,
+} from "../types/reconciliation";
 import { ConflictError, ObjectNotFoundError } from "../utils/customErrors";
 
 const refundSelect = {
@@ -98,6 +102,33 @@ export class RefundRepository {
         },
         select: refundSelect,
       });
+    });
+  }
+  /**
+   * PROCESSING refunds created before the cutoff, oldest first, in keyset
+   * pages. Read-only; no row is locked.
+   */
+  async findReconcilable(
+    createdBefore: Date,
+    after: ReconciliationCursor | null,
+    take: number,
+  ): Promise<ReconciliationCandidate[]> {
+    return prisma.refund.findMany({
+      where: {
+        status: "PROCESSING",
+        createdAt: { lt: createdBefore },
+        ...(after
+          ? {
+              OR: [
+                { createdAt: { gt: after.createdAt } },
+                { createdAt: after.createdAt, id: { gt: after.id } },
+              ],
+            }
+          : {}),
+      },
+      select: { id: true, createdAt: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take,
     });
   }
   async findById(id: string): Promise<RefundRecord | null> {
@@ -223,8 +254,15 @@ export class RefundRepository {
         where: { id, providerReference: null },
         data: { providerReference },
       });
-      if (result.count !== 1)
+      if (result.count !== 1) {
+        // A concurrent writer won; the same reference is the same outcome.
+        const winner = await tx.refund.findUniqueOrThrow({
+          where: { id },
+          select: refundSelect,
+        });
+        if (winner.providerReference === providerReference) return winner;
         throw new ConflictError("Refund reference changed concurrently");
+      }
       return tx.refund.findUniqueOrThrow({
         where: { id },
         select: refundSelect,
