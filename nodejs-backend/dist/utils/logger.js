@@ -54,6 +54,9 @@ const events = [
     "cache.operation.failed",
     "cache.invalidation.failed",
     "cache.connection.failed",
+    "provider.circuit.opened",
+    "provider.circuit.half_opened",
+    "provider.circuit.closed",
 ];
 function safeContext(input) {
     var _a;
@@ -97,6 +100,9 @@ function safeContext(input) {
     }
     if (input.jobOutcome === "applied" || input.jobOutcome === "ignored") {
         result.jobOutcome = input.jobOutcome;
+    }
+    if (input.provider === "payment" || input.provider === "refund") {
+        result.provider = input.provider;
     }
     for (const field of ["attempt", "count"]) {
         if (Number.isSafeInteger(input[field]) && input[field] >= 0) {

@@ -9,8 +9,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.paymentProvider = exports.DevPaymentProvider = exports.PaymentProviderUnavailableError = exports.PaymentProviderUnknownResultError = exports.PaymentProviderDefinitiveError = void 0;
-exports.createPaymentProvider = createPaymentProvider;
+exports.DevPaymentProvider = exports.PaymentProviderCircuitOpenError = exports.PaymentProviderUnavailableError = exports.PaymentProviderUnknownResultError = exports.PaymentProviderDefinitiveError = void 0;
 const crypto_1 = require("crypto");
 const simulatedScenarios_1 = require("./simulatedScenarios");
 class PaymentProviderDefinitiveError extends Error {
@@ -45,6 +44,15 @@ class PaymentProviderUnavailableError extends Error {
     }
 }
 exports.PaymentProviderUnavailableError = PaymentProviderUnavailableError;
+/** The circuit breaker rejected the call without reaching the provider. */
+class PaymentProviderCircuitOpenError extends Error {
+    constructor(retryAfterMs) {
+        super("Payment provider circuit is open");
+        this.name = "PaymentProviderCircuitOpenError";
+        this.retryAfterMs = retryAfterMs;
+    }
+}
+exports.PaymentProviderCircuitOpenError = PaymentProviderCircuitOpenError;
 class DevPaymentProvider {
     constructor(options = {}) {
         var _a, _b, _c, _d;
@@ -87,13 +95,3 @@ class DevPaymentProvider {
     }
 }
 exports.DevPaymentProvider = DevPaymentProvider;
-function createPaymentProvider(config = (0, simulatedScenarios_1.providerScenarioConfig)(), wait = simulatedScenarios_1.realWait) {
-    return new DevPaymentProvider({
-        scenario: config.payment,
-        latencyMs: config.latencyMs,
-        hangMs: config.hangMs,
-        wait,
-    });
-}
-/** Built once at module load from the environment; services use it by default. */
-exports.paymentProvider = createPaymentProvider();

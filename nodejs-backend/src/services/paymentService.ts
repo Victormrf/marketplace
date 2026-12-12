@@ -3,8 +3,8 @@ import {
   PaymentAttemptRepository,
   type PaymentAttemptRecord,
 } from "../repositories/paymentAttemptRepository";
+import { paymentProvider } from "../providers/providerFactories";
 import {
-  paymentProvider,
   PaymentProviderDefinitiveError,
   type PaymentProvider,
 } from "../providers/paymentProvider";

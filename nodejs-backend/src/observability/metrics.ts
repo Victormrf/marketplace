@@ -35,6 +35,22 @@ export type CacheOperationOutcome = (typeof CACHE_OPERATION_OUTCOMES)[number];
 export type CacheInvalidationReason =
   (typeof CACHE_INVALIDATION_REASONS)[number];
 
+export const PROVIDER_NAMES = ["payment", "refund"] as const;
+export const PROVIDER_ATTEMPT_RESULTS = [
+  "success",
+  "decline",
+  "definitive_failure",
+  "unknown",
+  "timeout",
+  "unavailable",
+  "error",
+] as const;
+export const PROVIDER_CIRCUIT_STATES = ["closed", "half_open", "open"] as const;
+
+export type ProviderName = (typeof PROVIDER_NAMES)[number];
+export type ProviderAttemptResult = (typeof PROVIDER_ATTEMPT_RESULTS)[number];
+export type ProviderCircuitState = (typeof PROVIDER_CIRCUIT_STATES)[number];
+
 // Instrumentation is best effort and never changes a business response.
 function safely(operation: () => void): boolean {
   try {
@@ -157,6 +173,30 @@ export function createMetrics(enabled = false, processMetrics = true) {
     labelNames: ["reason", "outcome"] as const,
     registers,
   });
+  const providerAttempts = new Counter({
+    name: "marketplace_provider_attempts_total",
+    help: "Individual calls to an external provider by result; a timeout is counted apart from an unknown result.",
+    labelNames: ["provider", "result"] as const,
+    registers,
+  });
+  const providerRetries = new Counter({
+    name: "marketplace_provider_retries_total",
+    help: "Repeated provider calls after an unavailable answer; first attempts are not counted.",
+    labelNames: ["provider"] as const,
+    registers,
+  });
+  const providerCircuitRejections = new Counter({
+    name: "marketplace_provider_circuit_rejections_total",
+    help: "Provider calls rejected by an open circuit without reaching the provider.",
+    labelNames: ["provider"] as const,
+    registers,
+  });
+  const providerCircuitState = new Gauge({
+    name: "marketplace_provider_circuit_state",
+    help: "Circuit breaker state in this process: 0 closed, 1 half-open, 2 open.",
+    labelNames: ["provider"] as const,
+    registers,
+  });
   const cacheSingleflightShared = new Counter({
     name: "marketplace_cache_singleflight_shared_total",
     help: "Cache misses that reused an in-flight database load in this process.",
@@ -264,6 +304,34 @@ export function createMetrics(enabled = false, processMetrics = true) {
         CACHE_OPERATION_OUTCOMES.includes(outcome)
       ) {
         update(() => cacheInvalidations.inc({ reason, outcome }));
+      }
+    },
+    providerAttempt(provider: ProviderName, result: ProviderAttemptResult) {
+      if (
+        PROVIDER_NAMES.includes(provider) &&
+        PROVIDER_ATTEMPT_RESULTS.includes(result)
+      ) {
+        update(() => providerAttempts.inc({ provider, result }));
+      }
+    },
+    providerRetry(provider: ProviderName) {
+      if (PROVIDER_NAMES.includes(provider)) {
+        update(() => providerRetries.inc({ provider }));
+      }
+    },
+    providerCircuitRejected(provider: ProviderName) {
+      if (PROVIDER_NAMES.includes(provider)) {
+        update(() => providerCircuitRejections.inc({ provider }));
+      }
+    },
+    providerCircuitState(
+      provider: ProviderName,
+      state: ProviderCircuitState,
+    ) {
+      const value = PROVIDER_CIRCUIT_STATES.indexOf(state);
+
+      if (PROVIDER_NAMES.includes(provider) && value >= 0) {
+        update(() => providerCircuitState.set({ provider }, value));
       }
     },
     cacheSingleflightShared(cache: CacheName) {

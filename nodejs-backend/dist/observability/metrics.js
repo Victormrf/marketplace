@@ -9,7 +9,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.metrics = exports.CACHE_INVALIDATION_REASONS = exports.CACHE_OPERATION_OUTCOMES = exports.CACHE_OPERATIONS = exports.CACHE_REQUEST_RESULTS = exports.CACHE_NAMES = void 0;
+exports.metrics = exports.PROVIDER_CIRCUIT_STATES = exports.PROVIDER_ATTEMPT_RESULTS = exports.PROVIDER_NAMES = exports.CACHE_INVALIDATION_REASONS = exports.CACHE_OPERATION_OUTCOMES = exports.CACHE_OPERATIONS = exports.CACHE_REQUEST_RESULTS = exports.CACHE_NAMES = void 0;
 exports.createMetrics = createMetrics;
 exports.isMetricsScrape = isMetricsScrape;
 exports.metricsHandler = metricsHandler;
@@ -22,6 +22,17 @@ exports.CACHE_REQUEST_RESULTS = ["hit", "miss", "error", "bypass"];
 exports.CACHE_OPERATIONS = ["get", "set", "del"];
 exports.CACHE_OPERATION_OUTCOMES = ["success", "error", "timeout"];
 exports.CACHE_INVALIDATION_REASONS = ["product", "review"];
+exports.PROVIDER_NAMES = ["payment", "refund"];
+exports.PROVIDER_ATTEMPT_RESULTS = [
+    "success",
+    "decline",
+    "definitive_failure",
+    "unknown",
+    "timeout",
+    "unavailable",
+    "error",
+];
+exports.PROVIDER_CIRCUIT_STATES = ["closed", "half_open", "open"];
 // Instrumentation is best effort and never changes a business response.
 function safely(operation) {
     try {
@@ -143,6 +154,30 @@ function createMetrics(enabled = false, processMetrics = true) {
         labelNames: ["reason", "outcome"],
         registers,
     });
+    const providerAttempts = new prom_client_1.Counter({
+        name: "marketplace_provider_attempts_total",
+        help: "Individual calls to an external provider by result; a timeout is counted apart from an unknown result.",
+        labelNames: ["provider", "result"],
+        registers,
+    });
+    const providerRetries = new prom_client_1.Counter({
+        name: "marketplace_provider_retries_total",
+        help: "Repeated provider calls after an unavailable answer; first attempts are not counted.",
+        labelNames: ["provider"],
+        registers,
+    });
+    const providerCircuitRejections = new prom_client_1.Counter({
+        name: "marketplace_provider_circuit_rejections_total",
+        help: "Provider calls rejected by an open circuit without reaching the provider.",
+        labelNames: ["provider"],
+        registers,
+    });
+    const providerCircuitState = new prom_client_1.Gauge({
+        name: "marketplace_provider_circuit_state",
+        help: "Circuit breaker state in this process: 0 closed, 1 half-open, 2 open.",
+        labelNames: ["provider"],
+        registers,
+    });
     const cacheSingleflightShared = new prom_client_1.Counter({
         name: "marketplace_cache_singleflight_shared_total",
         help: "Cache misses that reused an in-flight database load in this process.",
@@ -229,6 +264,28 @@ function createMetrics(enabled = false, processMetrics = true) {
             if (exports.CACHE_INVALIDATION_REASONS.includes(reason) &&
                 exports.CACHE_OPERATION_OUTCOMES.includes(outcome)) {
                 update(() => cacheInvalidations.inc({ reason, outcome }));
+            }
+        },
+        providerAttempt(provider, result) {
+            if (exports.PROVIDER_NAMES.includes(provider) &&
+                exports.PROVIDER_ATTEMPT_RESULTS.includes(result)) {
+                update(() => providerAttempts.inc({ provider, result }));
+            }
+        },
+        providerRetry(provider) {
+            if (exports.PROVIDER_NAMES.includes(provider)) {
+                update(() => providerRetries.inc({ provider }));
+            }
+        },
+        providerCircuitRejected(provider) {
+            if (exports.PROVIDER_NAMES.includes(provider)) {
+                update(() => providerCircuitRejections.inc({ provider }));
+            }
+        },
+        providerCircuitState(provider, state) {
+            const value = exports.PROVIDER_CIRCUIT_STATES.indexOf(state);
+            if (exports.PROVIDER_NAMES.includes(provider) && value >= 0) {
+                update(() => providerCircuitState.set({ provider }, value));
             }
         },
         cacheSingleflightShared(cache) {

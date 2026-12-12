@@ -3,12 +3,10 @@ import type { Currency } from "@prisma/client";
 import {
   DEFAULT_SIMULATED_HANG_MS,
   DEFAULT_SIMULATED_LATENCY_MS,
-  providerScenarioConfig,
   realWait,
   ScenarioSequence,
 } from "./simulatedScenarios";
 import type {
-  ProviderScenarioConfig,
   RefundProviderScenario,
   ScenarioPlan,
   SimulatedProviderCall,
@@ -54,6 +52,17 @@ export class RefundProviderUnavailableError extends Error {
     if (cause !== undefined) {
       (this as Error & { cause?: unknown }).cause = cause;
     }
+  }
+}
+
+/** The circuit breaker rejected the call without reaching the provider. */
+export class RefundProviderCircuitOpenError extends Error {
+  readonly retryAfterMs: number;
+
+  constructor(retryAfterMs: number) {
+    super("Refund provider circuit is open");
+    this.name = "RefundProviderCircuitOpenError";
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -144,18 +153,3 @@ export class DevRefundProvider implements RefundProvider {
     };
   }
 }
-
-export function createRefundProvider(
-  config: ProviderScenarioConfig = providerScenarioConfig(),
-  wait: SimulatedWait = realWait,
-): DevRefundProvider {
-  return new DevRefundProvider({
-    scenario: config.refund,
-    latencyMs: config.latencyMs,
-    hangMs: config.hangMs,
-    wait,
-  });
-}
-
-/** Built once at module load from the environment; services use it by default. */
-export const refundProvider: RefundProvider = createRefundProvider();

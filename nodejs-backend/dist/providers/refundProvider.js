@@ -9,8 +9,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.refundProvider = exports.DevRefundProvider = exports.RefundProviderUnavailableError = exports.RefundProviderUnknownResultError = exports.RefundProviderDefinitiveError = exports.RefundProviderDeclinedError = void 0;
-exports.createRefundProvider = createRefundProvider;
+exports.DevRefundProvider = exports.RefundProviderCircuitOpenError = exports.RefundProviderUnavailableError = exports.RefundProviderUnknownResultError = exports.RefundProviderDefinitiveError = exports.RefundProviderDeclinedError = void 0;
 const crypto_1 = require("crypto");
 const simulatedScenarios_1 = require("./simulatedScenarios");
 class RefundProviderDeclinedError extends Error {
@@ -54,6 +53,15 @@ class RefundProviderUnavailableError extends Error {
     }
 }
 exports.RefundProviderUnavailableError = RefundProviderUnavailableError;
+/** The circuit breaker rejected the call without reaching the provider. */
+class RefundProviderCircuitOpenError extends Error {
+    constructor(retryAfterMs) {
+        super("Refund provider circuit is open");
+        this.name = "RefundProviderCircuitOpenError";
+        this.retryAfterMs = retryAfterMs;
+    }
+}
+exports.RefundProviderCircuitOpenError = RefundProviderCircuitOpenError;
 class DevRefundProvider {
     constructor(options = {}) {
         var _a, _b, _c, _d;
@@ -101,13 +109,3 @@ class DevRefundProvider {
     }
 }
 exports.DevRefundProvider = DevRefundProvider;
-function createRefundProvider(config = (0, simulatedScenarios_1.providerScenarioConfig)(), wait = simulatedScenarios_1.realWait) {
-    return new DevRefundProvider({
-        scenario: config.refund,
-        latencyMs: config.latencyMs,
-        hangMs: config.hangMs,
-        wait,
-    });
-}
-/** Built once at module load from the environment; services use it by default. */
-exports.refundProvider = createRefundProvider();

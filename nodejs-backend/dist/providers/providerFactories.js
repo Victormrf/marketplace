@@ -1,0 +1,36 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.refundProvider = exports.paymentProvider = void 0;
+exports.createPaymentProvider = createPaymentProvider;
+exports.createRefundProvider = createRefundProvider;
+const paymentProvider_1 = require("./paymentProvider");
+const providerResilienceConfig_1 = require("./providerResilienceConfig");
+const refundProvider_1 = require("./refundProvider");
+const resilientPaymentProvider_1 = require("./resilientPaymentProvider");
+const resilientRefundProvider_1 = require("./resilientRefundProvider");
+const simulatedScenarios_1 = require("./simulatedScenarios");
+/** Simulated payment provider wrapped by the resilience decorator. */
+function createPaymentProvider(options = {}) {
+    var _a, _b, _c;
+    const scenarios = (_a = options.scenarios) !== null && _a !== void 0 ? _a : (0, simulatedScenarios_1.providerScenarioConfig)();
+    return new resilientPaymentProvider_1.ResilientPaymentProvider(new paymentProvider_1.DevPaymentProvider({
+        scenario: scenarios.payment,
+        latencyMs: scenarios.latencyMs,
+        hangMs: scenarios.hangMs,
+        wait: (_b = options.simulatorWait) !== null && _b !== void 0 ? _b : simulatedScenarios_1.realWait,
+    }), (_c = options.resilience) !== null && _c !== void 0 ? _c : (0, providerResilienceConfig_1.providerResilienceConfig)(), options.dependencies);
+}
+/** Simulated refund provider wrapped by the resilience decorator. */
+function createRefundProvider(options = {}) {
+    var _a, _b, _c;
+    const scenarios = (_a = options.scenarios) !== null && _a !== void 0 ? _a : (0, simulatedScenarios_1.providerScenarioConfig)();
+    return new resilientRefundProvider_1.ResilientRefundProvider(new refundProvider_1.DevRefundProvider({
+        scenario: scenarios.refund,
+        latencyMs: scenarios.latencyMs,
+        hangMs: scenarios.hangMs,
+        wait: (_b = options.simulatorWait) !== null && _b !== void 0 ? _b : simulatedScenarios_1.realWait,
+    }), (_c = options.resilience) !== null && _c !== void 0 ? _c : (0, providerResilienceConfig_1.providerResilienceConfig)(), options.dependencies);
+}
+/** Built once at module load from the environment; services use them by default. */
+exports.paymentProvider = createPaymentProvider();
+exports.refundProvider = createRefundProvider();
