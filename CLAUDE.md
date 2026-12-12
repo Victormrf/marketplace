@@ -6,6 +6,34 @@
 - Handoffs são entregues no chat, prontos para colar no agente. Nunca salve handoffs como arquivo no repositório.
 - Decisões de arquitetura, novas dependências ou containers e a marcação `[x]` no roteiro (`architecture-revamp/ARCHITECTURE_REVAMP_ROADMAP.md`) ficam com o orquestrador e o usuário.
 
+## Relatório de commits ao fim de cada step
+
+Ao concluir um step de handoff, o agente de código inclui no relatório final, junto da tabela `Arquivo | Responsabilidade` exigida pelo `AGENTS.md`:
+
+1. **Resumo por commit:** para cada commit do step, em ordem, o hash curto, a mensagem e no máximo 3 bullet points com o que foi implementado nele.
+2. **Divisão dos commits:** um parágrafo curto explicando o critério usado para separar os commits (por exemplo, peças genéricas antes do uso, código antes dos testes, documentação por último) e por que essa divisão facilita a revisão.
+
+Formato esperado:
+
+```markdown
+### Commits
+
+**`abc1234` feat(resilience): add generic timeout, retry and circuit breaker**
+- ...
+- ...
+
+**`def5678` test(providers): cover decorators and HTTP mapping**
+- ...
+
+**Divisão dos commits:** ...
+
+### Arquivos
+
+| Arquivo | Responsabilidade |
+| --- | --- |
+| ... | ... |
+```
+
 ## Diagrama de fechamento de fase
 
 Responsabilidade do orquestrador, não do agente de código. Depois de revisar e aprovar o último step de uma fase:
