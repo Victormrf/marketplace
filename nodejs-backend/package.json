@@ -76,7 +76,9 @@
     "test:product-cache:integration": "npm run build && node --test --test-concurrency=1 tests/product-cache.integration.test.js",
     "test:provider-scenarios": "npm run build && node --test tests/provider-scenarios.test.js",
     "test:provider-resilience": "npm run build && node --test tests/provider-resilience.test.js",
-    "test:provider-resilience:http": "npm run build && node --test --test-concurrency=1 tests/provider-resilience-http.integration.test.js"
+    "test:provider-resilience:http": "npm run build && node --test --test-concurrency=1 tests/provider-resilience-http.integration.test.js",
+    "test:provider-reconciliation": "npm run build && node --test tests/provider-reconciliation.test.js",
+    "test:provider-reconciliation:integration": "npm run build && node --test --test-concurrency=1 tests/provider-reconciliation.integration.test.js"
   },
   "keywords": [],
   "author": "",
