@@ -58,7 +58,11 @@ const id = (suffix) =>
 const I = { user: id(1), customer: id(2) };
 const email = "provider-reconciliation@local.invalid";
 const customer = { id: I.user, email, role: "CUSTOMER" };
-const config = { minAgeMs: 60_000, staleAfterMs: 86_400_000, batchSize: 500 };
+const config = {
+  minAgeMs: 60_000,
+  staleAfterMs: 12 * 3_600_000,
+  batchSize: 500,
+};
 const quietMetrics = {
   providerAttempt() {},
   providerRetry() {},
@@ -208,12 +212,33 @@ async function ambiguousRefund(provider) {
   return { paymentAttemptId, refundId: refund.id };
 }
 
-/** Moves records past the grace period, as if they were created minutes ago. */
+/**
+ * A refund left in REQUESTED, as after a crash between its creation and the
+ * move to PROCESSING: the provider was never called.
+ */
+async function requestedRefund() {
+  const paymentAttemptId = await capturedAttempt();
+  const refund = await new RefundRepository().createRequested(
+    I.customer,
+    paymentAttemptId,
+    { amountInCents: 400, reason: null },
+  );
+
+  assert.equal(refund.status, "REQUESTED");
+
+  return { paymentAttemptId, refundId: refund.id };
+}
+
+/** Moves records past the grace period, as if created and last changed minutes ago. */
 async function age(kind, ids, minutes = 5) {
   const createdAt = new Date(Date.now() - minutes * 60_000);
   const table = kind === "payment" ? prisma.paymentAttempt : prisma.refund;
 
-  await table.updateMany({ where: { id: { in: ids } }, data: { createdAt } });
+  // Both timestamps: a record changed within the grace period is skipped.
+  await table.updateMany({
+    where: { id: { in: ids } },
+    data: { createdAt, updatedAt: createdAt },
+  });
 }
 
 /**
@@ -239,7 +264,7 @@ function scoped(target, ids) {
   };
 }
 
-function reconcile(kind, ids, provider) {
+function reconcile(kind, ids, provider, runConfig = config) {
   const target =
     kind === "payment"
       ? paymentReconciliationTarget(
@@ -254,7 +279,7 @@ function reconcile(kind, ids, provider) {
 
   return runProviderReconciliation({
     kinds: [kind],
-    config,
+    config: runConfig,
     targets: {
       payment: kind === "payment" ? scoped(target, ids) : other,
       refund: kind === "refund" ? scoped(target, ids) : other,
@@ -691,4 +716,239 @@ test("after reconciliation the order follows the normal payment flow", async () 
 
   assert.equal(captured.status, "CAPTURED");
   assert.equal(order.status, "CONFIRMED");
+});
+
+// --- 9.3b: refunds left in REQUESTED -----------------------------------------
+
+test("a refund left in REQUESTED is discovered after the grace period and completed", async () => {
+  const ledger = new ProcessingLedger();
+  const { paymentAttemptId, refundId } = await requestedRefund();
+  const repository = new RefundRepository();
+  const young = await repository.findReconcilable(
+    new Date(Date.now() - config.minAgeMs),
+    null,
+    500,
+  );
+
+  assert.ok(!young.some((candidate) => candidate.id === refundId));
+  await age("refund", [refundId]);
+
+  const old = await repository.findReconcilable(
+    new Date(Date.now() - config.minAgeMs),
+    null,
+    500,
+  );
+
+  assert.ok(old.some((candidate) => candidate.id === refundId));
+
+  const healthy = resilient("refund", "success", ledger);
+  const run = await reconcile("refund", [refundId], healthy.provider);
+  const stored = await prisma.refund.findUniqueOrThrow({
+    where: { id: refundId },
+  });
+
+  assert.equal(run.counts.refund.reconciled, 1);
+  assert.equal(stored.status, "COMPLETED");
+  assert.equal(stored.providerReference, ledger.referenceFor(refundId));
+  assert.equal(healthy.simulator.callCount, 1);
+  assert.equal(ledger.processedCount(refundId), 1);
+
+  const committed = await prisma.refund.aggregate({
+    where: { paymentAttemptId, status: { in: ["COMPLETED"] } },
+    _sum: { amountInCents: true },
+  });
+
+  assert.equal(committed._sum.amountInCents, 400);
+});
+
+test("a REQUESTED refund whose provider is still down stays for the next run", async () => {
+  const ledger = new ProcessingLedger();
+  const { refundId } = await requestedRefund();
+
+  await age("refund", [refundId]);
+
+  const down = await reconcile(
+    "refund",
+    [refundId],
+    resilient("refund", "unknown", ledger).provider,
+  );
+
+  assert.equal(down.counts.refund.still_pending, 1);
+  assert.equal(
+    (await prisma.refund.findUniqueOrThrow({ where: { id: refundId } })).status,
+    "PROCESSING",
+  );
+
+  // The failed run moved it to PROCESSING just now: the same run, or one
+  // inside the grace period, leaves it alone.
+  const tooSoon = await reconcile(
+    "refund",
+    [refundId],
+    resilient("refund", "success", ledger).provider,
+  );
+
+  assert.equal(tooSoon.counts.refund.skipped, 1);
+
+  // The next run after the grace period picks it up as PROCESSING.
+  await age("refund", [refundId]);
+
+  const up = await reconcile(
+    "refund",
+    [refundId],
+    resilient("refund", "success", ledger).provider,
+  );
+
+  assert.equal(up.counts.refund.reconciled, 1);
+  assert.equal(
+    (await prisma.refund.findUniqueOrThrow({ where: { id: refundId } })).status,
+    "COMPLETED",
+  );
+});
+
+test("simultaneous resumes move each REQUESTED refund once and call the provider once", async () => {
+  const ledger = new ProcessingLedger();
+  const refunds = [];
+
+  for (let index = 0; index < 3; index += 1) {
+    refunds.push(await requestedRefund());
+  }
+
+  const refundIds = refunds.map((refund) => refund.refundId);
+
+  await age("refund", refundIds);
+
+  const providers = [0, 1, 2].map(() => resilient("refund", "success", ledger));
+  const [first, second, direct] = await Promise.all([
+    reconcile("refund", refundIds, providers[0].provider),
+    reconcile("refund", refundIds, providers[1].provider),
+    Promise.allSettled(
+      refundIds.map((refundId) =>
+        new RefundService(
+          new RefundRepository(),
+          providers[2].provider,
+        ).resumeRequestedRefund(refundId),
+      ),
+    ),
+  ]);
+
+  for (const run of [first, second]) {
+    assert.equal(run.counts.refund.error, 0, JSON.stringify(run.counts));
+    assert.equal(run.counts.refund.still_pending, 0);
+  }
+
+  // Each refund was claimed by exactly one of the three callers.
+  const winners =
+    first.counts.refund.reconciled +
+    second.counts.refund.reconciled +
+    direct.filter((outcome) => outcome.status === "fulfilled").length;
+
+  assert.equal(winners, refundIds.length);
+
+  for (const outcome of direct) {
+    if (outcome.status === "rejected") {
+      assert.equal(outcome.reason.name, "ConflictError");
+    }
+  }
+
+  const providerCalls = providers.reduce(
+    (total, { simulator }) => total + simulator.callCount,
+    0,
+  );
+
+  assert.equal(providerCalls, refundIds.length);
+
+  for (const { paymentAttemptId, refundId } of refunds) {
+    const rows = await prisma.refund.findMany({ where: { paymentAttemptId } });
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, "COMPLETED");
+    assert.equal(rows[0].providerReference, ledger.referenceFor(refundId));
+    assert.equal(ledger.requestedCount(refundId), 1);
+    assert.equal(ledger.processedCount(refundId), 1);
+  }
+});
+
+test("resuming a refund that already left REQUESTED never calls the provider", async () => {
+  const ledger = new ProcessingLedger();
+  const { refundId } = await ambiguousRefund(
+    resilient("refund", "unknown", ledger).provider,
+  );
+  const healthy = resilient("refund", "success", ledger);
+
+  await assert.rejects(
+    () =>
+      new RefundService(
+        new RefundRepository(),
+        healthy.provider,
+      ).resumeRequestedRefund(refundId),
+    { name: "ConflictError" },
+  );
+  assert.equal(healthy.simulator.callCount, 0);
+  assert.equal(
+    (await prisma.refund.findUniqueOrThrow({ where: { id: refundId } })).status,
+    "PROCESSING",
+  );
+});
+
+// --- 9.3b: records past the deadline -----------------------------------------
+
+test("records past the deadline go to manual review without calling the provider", async () => {
+  const ledger = new ProcessingLedger();
+  const payment = await ambiguousPayment(
+    resilient("payment", "unknown", ledger).provider,
+  );
+  const processing = await ambiguousRefund(
+    resilient("refund", "unknown", ledger).provider,
+  );
+  const requested = await requestedRefund();
+  const refundIds = [processing.refundId, requested.refundId];
+  const pastDeadline = config.staleAfterMs / 60_000 + 60;
+
+  await age("payment", [payment.attemptId], pastDeadline);
+  await age("refund", refundIds, pastDeadline);
+
+  const paymentProvider = resilient("payment", "success", ledger);
+  const refundProvider = resilient("refund", "success", ledger);
+  const paymentRun = await reconcile(
+    "payment",
+    [payment.attemptId],
+    paymentProvider.provider,
+  );
+  const refundRun = await reconcile(
+    "refund",
+    refundIds,
+    refundProvider.provider,
+  );
+
+  assert.equal(paymentRun.counts.payment.stale_manual_review, 1);
+  assert.equal(refundRun.counts.refund.stale_manual_review, 2);
+  assert.equal(paymentProvider.simulator.callCount, 0);
+  assert.equal(refundProvider.simulator.callCount, 0);
+
+  const attempt = await prisma.paymentAttempt.findUniqueOrThrow({
+    where: { id: payment.attemptId },
+  });
+
+  assert.equal(attempt.status, "CREATED");
+  assert.equal(attempt.providerReference, null);
+  const untouched = await prisma.refund.findMany({
+    where: { id: { in: refundIds } },
+  });
+
+  assert.deepEqual(untouched.map((refund) => refund.status).sort(), [
+    "PROCESSING",
+    "REQUESTED",
+  ]);
+
+  // Inside a wider deadline the same records follow the 9.3 flow.
+  const wider = { ...config, staleAfterMs: 23 * 3_600_000 };
+  const retry = await reconcile(
+    "refund",
+    refundIds,
+    refundProvider.provider,
+    wider,
+  );
+
+  assert.equal(retry.counts.refund.reconciled, 2);
+  assert.equal(refundProvider.simulator.callCount, 2);
 });

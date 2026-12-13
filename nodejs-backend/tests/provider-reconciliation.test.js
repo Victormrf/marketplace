@@ -18,8 +18,14 @@ const {
 } = require("../dist/providers/refundProvider.js");
 const {
   ProcessingLedger,
+  ScenarioSequence,
   providerScenarioConfig,
+  simulatorLedgerLimit,
 } = require("../dist/providers/simulatedScenarios.js");
+const {
+  createPaymentProvider,
+  createRefundProvider,
+} = require("../dist/providers/providerFactories.js");
 const {
   discoverReconcilable,
   isPaymentDefinitive,
@@ -33,6 +39,7 @@ const {
   reconciliationConfig,
 } = require("../dist/reconciliation/reconciliationConfig.js");
 const {
+  formatReconciliationSummary,
   parseReconciliationArguments,
 } = require("../dist/jobs/providerReconciliationJob.js");
 const {
@@ -64,9 +71,13 @@ function uuid(n) {
   return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 }
 
-/** In-memory records with the same filter the repositories apply in SQL. */
+/**
+ * In-memory records with the same filter the repositories apply in SQL.
+ * With `behaviour.resume`, records in REQUESTED are also discovered and
+ * resumed through a conditional move to CREATED, like refunds in REQUESTED.
+ */
 function memoryTarget(records, behaviour = {}) {
-  const calls = { provision: [], pages: [] };
+  const calls = { provision: [], resume: [], pages: [] };
   const state = new Map(records.map((record) => [record.id, { ...record }]));
 
   return {
@@ -80,8 +91,9 @@ function memoryTarget(records, behaviour = {}) {
           return [...state.values()]
             .filter(
               (record) =>
-                record.status === "CREATED" &&
-                record.providerReference === null &&
+                ((record.status === "CREATED" &&
+                  record.providerReference === null) ||
+                  (behaviour.resume && record.status === "REQUESTED")) &&
                 record.createdAt < createdBefore &&
                 (!after ||
                   record.createdAt > after.createdAt ||
@@ -115,6 +127,28 @@ function memoryTarget(records, behaviour = {}) {
         state.get(id).providerReference = `ref_${id}`;
         return state.get(id);
       },
+      ...(behaviour.resume
+        ? {
+            resume: {
+              status: "REQUESTED",
+              call: async (id) => {
+                calls.resume.push(id);
+                const record = state.get(id);
+
+                // A concurrent run may have moved it first.
+                behaviour.beforeResume?.(record);
+
+                if (record.status !== "REQUESTED") {
+                  throw new ConflictError("Only REQUESTED can be resumed");
+                }
+
+                record.status = "CREATED";
+                record.providerReference = `ref_${id}`;
+                return record;
+              },
+            },
+          }
+        : {}),
       declinedStatuses: ["FAILED"],
       isDefinitive: isPaymentDefinitive,
       isStillPending: isPaymentStillPending,
@@ -445,7 +479,7 @@ test("dry run lists candidates without calling the provider or counting metrics"
   assert.deepEqual(metrics.events, []);
 });
 
-test("stale records are still retried and also logged and counted", async () => {
+test("stale records go to manual review without calling the provider", async () => {
   const records = [
     {
       id: uuid(1),
@@ -460,9 +494,7 @@ test("stale records are still retried and also logged and counted", async () => 
       createdAt: minutesAgo(10),
     },
   ];
-  const { target, calls } = memoryTarget(records, {
-    outcomes: new Map([[uuid(1), new PaymentProviderUnknownResultError("?")]]),
-  });
+  const { target, calls, state } = memoryTarget(records);
   const metrics = recordingMetrics();
   const log = recordingLogger();
 
@@ -475,19 +507,23 @@ test("stale records are still retried and also logged and counted", async () => 
     logger: log.logger,
   });
 
-  assert.deepEqual(calls.provision, [uuid(1), uuid(2)]);
+  assert.deepEqual(calls.provision, [uuid(2)]);
+  assert.equal(state.get(uuid(1)).status, "CREATED");
+  assert.equal(state.get(uuid(1)).providerReference, null);
   assert.equal(summary.stale.payment, 1);
+  assert.equal(summary.counts.payment.stale_manual_review, 1);
   assert.deepEqual(
     summary.records.map(({ result, stale }) => [result, stale]),
     [
-      ["still_pending", true],
+      ["stale_manual_review", true],
       ["reconciled", false],
     ],
   );
-  assert.deepEqual(
-    metrics.events.filter(([type]) => type === "stale"),
-    [["stale", "payment"]],
-  );
+  assert.deepEqual(metrics.events, [
+    ["stale", "payment"],
+    ["record", "payment", "stale_manual_review"],
+    ["record", "payment", "reconciled"],
+  ]);
 
   const staleLog = log.lines.find(
     (line) => line.event === "reconciliation.record.stale",
@@ -497,6 +533,7 @@ test("stale records are still retried and also logged and counted", async () => 
   assert.equal(staleLog.context.recordId, uuid(1));
   assert.equal(staleLog.context.provider, "payment");
   assert.equal(staleLog.context.durationMs, 2 * 86_400_000);
+  assert.equal(staleLog.context.dryRun, false);
   assert.deepEqual(
     log.lines.map((line) => line.event),
     [
@@ -505,6 +542,171 @@ test("stale records are still retried and also logged and counted", async () => 
       "reconciliation.run.completed",
     ],
   );
+});
+
+test("a record just inside the deadline keeps the 9.3 flow", async () => {
+  const { target, calls } = memoryTarget([
+    {
+      id: uuid(1),
+      status: "CREATED",
+      providerReference: null,
+      createdAt: new Date(NOW.getTime() - config.staleAfterMs + 1),
+    },
+  ]);
+
+  const summary = await runProviderReconciliation({
+    kinds: ["payment"],
+    config,
+    targets: { payment: target, refund: emptyTarget() },
+    now: () => NOW,
+    metrics: recordingMetrics(),
+    logger: recordingLogger().logger,
+  });
+
+  assert.deepEqual(calls.provision, [uuid(1)]);
+  assert.equal(summary.records[0].result, "reconciled");
+  assert.equal(summary.stale.payment, 0);
+});
+
+test("dry run shows what would go to manual review", async () => {
+  const { target, calls } = memoryTarget([
+    {
+      id: uuid(1),
+      status: "CREATED",
+      providerReference: null,
+      createdAt: new Date(NOW.getTime() - 2 * 86_400_000),
+    },
+    {
+      id: uuid(2),
+      status: "CREATED",
+      providerReference: null,
+      createdAt: minutesAgo(10),
+    },
+  ]);
+  const metrics = recordingMetrics();
+
+  const summary = await runProviderReconciliation({
+    kinds: ["payment"],
+    dryRun: true,
+    config,
+    targets: { payment: target, refund: emptyTarget() },
+    now: () => NOW,
+    metrics,
+    logger: recordingLogger().logger,
+  });
+  const report = JSON.parse(formatReconciliationSummary(summary));
+
+  assert.deepEqual(calls.provision, []);
+  assert.deepEqual(metrics.events, []);
+  assert.equal(summary.counts.payment.stale_manual_review, 1);
+  assert.equal(summary.counts.payment.would_reconcile, 1);
+  assert.deepEqual(
+    report.pending.map(({ id, result }) => [id, result]),
+    [
+      [uuid(1), "stale_manual_review"],
+      [uuid(2), "would_reconcile"],
+    ],
+  );
+});
+
+// --- Records in an earlier status (9.3b) -------------------------------------
+
+test("a record changed within the grace period is skipped without a call", async () => {
+  const { target, calls } = memoryTarget([
+    {
+      id: uuid(1),
+      status: "CREATED",
+      providerReference: null,
+      createdAt: minutesAgo(30),
+      // Moved by another caller seconds ago, e.g. out of REQUESTED.
+      updatedAt: new Date(NOW.getTime() - 5_000),
+    },
+    {
+      id: uuid(2),
+      status: "CREATED",
+      providerReference: null,
+      createdAt: minutesAgo(30),
+      updatedAt: minutesAgo(30),
+    },
+  ]);
+
+  const summary = await runProviderReconciliation({
+    kinds: ["payment"],
+    config,
+    targets: { payment: target, refund: emptyTarget() },
+    now: () => NOW,
+    metrics: recordingMetrics(),
+    logger: recordingLogger().logger,
+  });
+
+  assert.deepEqual(calls.provision, [uuid(2)]);
+  assert.deepEqual(
+    summary.records.map(({ id, result }) => [id, result]),
+    [
+      [uuid(1), "skipped"],
+      [uuid(2), "reconciled"],
+    ],
+  );
+});
+
+test("a record in the resume status is moved on by its own call", async () => {
+  const { target, calls, state } = memoryTarget(
+    [
+      {
+        id: uuid(1),
+        status: "REQUESTED",
+        providerReference: null,
+        createdAt: minutesAgo(10),
+      },
+      {
+        id: uuid(2),
+        status: "REQUESTED",
+        providerReference: null,
+        createdAt: minutesAgo(1),
+      },
+    ],
+    { resume: true },
+  );
+
+  const summary = await runProviderReconciliation({
+    kinds: ["payment"],
+    config,
+    targets: { payment: target, refund: emptyTarget() },
+    now: () => NOW,
+    metrics: recordingMetrics(),
+    logger: recordingLogger().logger,
+  });
+
+  // The second one is inside the grace period.
+  assert.deepEqual(calls.resume, [uuid(1)]);
+  assert.deepEqual(calls.provision, []);
+  assert.equal(summary.records[0].result, "reconciled");
+  assert.equal(state.get(uuid(1)).providerReference, `ref_${uuid(1)}`);
+  assert.equal(state.get(uuid(2)).status, "REQUESTED");
+});
+
+test("losing the move out of the resume status is skipped, not an error", async () => {
+  const { target, calls } = memoryTarget(
+    [
+      {
+        id: uuid(1),
+        status: "REQUESTED",
+        providerReference: null,
+        createdAt: minutesAgo(10),
+      },
+    ],
+    {
+      resume: true,
+      // Another run claims it between the read and the move.
+      beforeResume: (record) => {
+        record.status = "CREATED";
+      },
+    },
+  );
+
+  assert.equal(await reconcileRecord(uuid(1), target), "skipped");
+  assert.deepEqual(calls.resume, [uuid(1)]);
+  assert.deepEqual(calls.provision, []);
 });
 
 test("the run only visits the selected kinds", async () => {
@@ -536,15 +738,22 @@ test("the run only visits the selected kinds", async () => {
 test("reconciliation configuration defaults and validation", () => {
   assert.deepEqual(reconciliationConfig({}), {
     minAgeMs: 60_000,
-    staleAfterMs: 86_400_000,
+    staleAfterMs: 12 * 3_600_000,
     batchSize: 100,
   });
+  assert.equal(
+    reconciliationConfig({ RECONCILE_STALE_AFTER_MS: String(23 * 3_600_000) })
+      .staleAfterMs,
+    23 * 3_600_000,
+  );
 
   const invalid = [
     { RECONCILE_MIN_AGE_MS: "9600" },
     { RECONCILE_MIN_AGE_MS: "abc" },
     { RECONCILE_STALE_AFTER_MS: "60000" },
     { RECONCILE_STALE_AFTER_MS: "0" },
+    { RECONCILE_STALE_AFTER_MS: String(23 * 3_600_000 + 1) },
+    { RECONCILE_STALE_AFTER_MS: "86400000" },
     { RECONCILE_BATCH_SIZE: "0" },
     { RECONCILE_BATCH_SIZE: "1001" },
   ];
@@ -569,5 +778,127 @@ test("command arguments select kinds and dry run", () => {
   assert.throws(
     () => parseReconciliationArguments(["--all"]),
     /Unknown argument/,
+  );
+});
+
+// --- Simulator memory (9.3b) -------------------------------------------------
+
+test("the ledger drops the oldest identities past its limit", () => {
+  const ledger = new ProcessingLedger(2);
+
+  ledger.process("a", () => "ref_a");
+  ledger.process("b", () => "ref_b");
+  ledger.process("a", () => "unused");
+  ledger.process("c", () => "ref_c");
+
+  assert.equal(ledger.size, 2);
+  assert.equal(ledger.evictedCount, 1);
+  assert.equal(ledger.referenceFor("a"), null);
+  assert.equal(ledger.referenceFor("c"), "ref_c");
+
+  // A dropped identity loses its simulated idempotency.
+  ledger.process("a", () => "ref_a_again");
+  assert.equal(ledger.referenceFor("a"), "ref_a_again");
+  assert.equal(ledger.referenceFor("b"), null);
+  assert.equal(new ProcessingLedger().maxIdentities, 10_000);
+});
+
+test("invalid ledger limits are refused", () => {
+  for (const limit of [0, -1, 1.5, 1_000_001, Number.NaN]) {
+    assert.throws(() => new ProcessingLedger(limit), ValidationError);
+  }
+
+  assert.equal(simulatorLedgerLimit({}), 10_000);
+  assert.equal(
+    simulatorLedgerLimit({ PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES: "50" }),
+    50,
+  );
+
+  for (const raw of ["0", "abc", "1000001", "-5"]) {
+    assert.throws(
+      () =>
+        simulatorLedgerLimit({ PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES: raw }),
+      ValidationError,
+    );
+  }
+});
+
+test("factories bound the ledger with the configured limit", async () => {
+  const scenarios = { ...providerScenarioConfig({}), ledgerMaxIdentities: 1 };
+  const payment = createPaymentProvider({ scenarios });
+  const refund = createRefundProvider({ scenarios });
+
+  await payment.createAttempt(paymentInput);
+  await payment.createAttempt({ ...paymentInput, paymentAttemptId: uuid(9) });
+  await refund.createRefund(refundInput);
+
+  assert.equal(payment.inner.ledger.maxIdentities, 1);
+  assert.equal(payment.inner.ledger.size, 1);
+  assert.equal(payment.inner.ledger.evictedCount, 1);
+  assert.equal(refund.inner.ledger.maxIdentities, 1);
+});
+
+test("the call record is kept by default and can be turned off", async () => {
+  const recording = new ScenarioSequence(["decline", "success"]);
+  const silent = new ScenarioSequence(["decline", "success"], {
+    recordCalls: false,
+  });
+
+  for (const sequence of [recording, silent]) {
+    assert.equal(sequence.next(), "decline");
+    assert.equal(sequence.next(), "success");
+    assert.equal(sequence.next(), "success");
+  }
+
+  assert.equal(recording.callCount, 3);
+  assert.equal(recording.calls.length, 3);
+  assert.equal(silent.callCount, 3);
+  assert.deepEqual(silent.calls, []);
+
+  const direct = new DevRefundProvider();
+
+  await direct.createRefund(refundInput);
+  assert.deepEqual(direct.calls, [{ scenario: "success" }]);
+
+  const off = new DevPaymentProvider({ recordCalls: false });
+
+  await off.createAttempt(paymentInput);
+  assert.equal(off.callCount, 1);
+  assert.deepEqual(off.calls, []);
+});
+
+test("the instances built at module load keep no call record", async () => {
+  const { spawnSync } = require("node:child_process");
+  const script = [
+    'const factories = require("./dist/providers/providerFactories.js");',
+    "(async () => {",
+    "  await factories.paymentProvider.createAttempt({",
+    `    paymentAttemptId: "${paymentInput.paymentAttemptId}",`,
+    `    orderId: "${paymentInput.orderId}",`,
+    '    method: "PIX",',
+    "    amountInCents: 1000,",
+    "  });",
+    "  const inner = factories.paymentProvider.inner;",
+    "  console.log(JSON.stringify([",
+    "    inner.callCount,",
+    "    inner.calls.length,",
+    "    inner.ledger.maxIdentities,",
+    "    factories.refundProvider.inner.calls.length,",
+    "  ]));",
+    "})();",
+  ].join("\n");
+  const run = spawnSync(process.execPath, ["-e", script], {
+    cwd: require("node:path").join(__dirname, ".."),
+    env: {
+      PATH: process.env.PATH,
+      PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES: "25",
+    },
+    encoding: "utf8",
+  });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(
+    JSON.parse(run.stdout.trim().split("\n").pop()),
+    [1, 0, 25, 0],
   );
 });
