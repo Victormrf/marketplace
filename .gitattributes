@@ -1,0 +1,11 @@
+# GitHub language statistics (linguist).
+# These paths are kept in the repository but are not project source code.
+
+# Third-party Claude Code skill: example HTML pages and helper Python scripts.
+.claude/skills/** linguist-vendored
+
+# Compiled backend output, versioned alongside the TypeScript sources.
+nodejs-backend/dist/** linguist-generated
+
+# Rendered architecture diagrams for the revamp phases.
+docs/diagrams/** linguist-documentation
