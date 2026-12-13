@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Resiliência dos providers por camada</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --color-paper: #f5f5f5;
+      --color-ink: #2d3142;
+      --color-muted: #4f5d75;
+      --color-accent: #bf4520;
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-serif: 'Instrument Serif', 'Noto Serif', serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1240px; width: 100%; }
+
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1000px; display: block; }
+
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Layer stack · Fase 9 · Resiliência</p>
+    <h1>Resiliência dos providers por camada</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="fase-09-resiliencia-title fase-09-resiliencia-desc">
+        <title id="fase-09-resiliencia-title">Resiliência dos providers por camada</title>
+        <desc id="fase-09-resiliencia-desc">Camadas atravessadas por uma chamada de pagamento ou refund e os controles da fase 9 aplicados em cada uma: mapeamento de status e job de reconciliação nas entradas, intenção persistida e estado condicionado à resposta na aplicação, circuit breaker, retry e timeout no decorador, cenários e ledger idempotente no simulador, e o contrato de idempotência exigido do provider real.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Direction column (left margin) -->
+        <text x="40" y="68" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">CHAMADA</text>
+        <line x1="80" y1="80" x2="80" y2="432" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="40" y="456" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">PROVIDER</text>
+
+        <!-- Column headers -->
+        <text x="480" y="68" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">CONTROLES APLICADOS</text>
+        <text x="940" y="68" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.18em">ETAPA</text>
+
+        <!-- Stack container hairlines -->
+        <line x1="120" y1="80" x2="960" y2="80" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+        <line x1="120" y1="440" x2="960" y2="440" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+
+        <!-- L5 — Entradas -->
+        <rect x="120" y="80" width="840" height="72" fill="#ffffff"/>
+        <line x1="120" y1="152" x2="960" y2="152" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+        <text x="140" y="120" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">L5</text>
+        <text x="184" y="112" fill="#2d3142" font-size="16" font-weight="600" font-family="'Geist', sans-serif">Entradas</text>
+        <text x="184" y="130" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace">controller HTTP · job de reconciliação</text>
+        <text x="480" y="112" fill="#2d3142" font-size="10" font-family="'Geist Mono', monospace">falha → 402/422 · 503 + Retry-After · 504</text>
+        <text x="480" y="130" fill="#2d3142" font-size="10" font-family="'Geist Mono', monospace">job: carência 60 s · prazo 12 h → revisão manual</text>
+        <text x="940" y="120" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.08em">9.2 · 9.3</text>
+
+        <!-- L4 — Aplicação -->
+        <rect x="120" y="152" width="840" height="72" fill="#f5f5f5"/>
+        <line x1="120" y1="224" x2="960" y2="224" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+        <text x="140" y="192" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">L4</text>
+        <text x="184" y="184" fill="#2d3142" font-size="16" font-weight="600" font-family="'Geist', sans-serif">Aplicação</text>
+        <text x="184" y="202" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace">PaymentService · RefundService</text>
+        <text x="480" y="184" fill="#2d3142" font-size="10" font-family="'Geist Mono', monospace">intenção gravada no PostgreSQL antes da chamada</text>
+        <text x="480" y="202" fill="#2d3142" font-size="10" font-family="'Geist Mono', monospace">estado muda só com resposta do provider</text>
+        <text x="940" y="192" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.08em">9.3</text>
+
+        <!-- L3 — Decorador de resiliência (focal) -->
+        <rect x="120" y="224" width="840" height="72" fill="rgba(191,69,32,0.08)"/>
+        <rect x="120" y="224" width="840" height="72" fill="none" stroke="#bf4520" stroke-width="1"/>
+        <text x="140" y="264" fill="#bf4520" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em" font-weight="600">L3</text>
+        <text x="184" y="256" fill="#2d3142" font-size="16" font-weight="600" font-family="'Geist', sans-serif">Decorador de resiliência</text>
+        <text x="184" y="274" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace">Resilient*Provider · src/resilience</text>
+        <text x="480" y="256" fill="#2d3142" font-size="10" font-family="'Geist Mono', monospace">breaker: 5 falhas abrem por 30 s · retry só unavailable</text>
+        <text x="480" y="274" fill="#2d3142" font-size="10" font-family="'Geist Mono', monospace">timeout 3 s por tentativa → resultado desconhecido</text>
+        <text x="940" y="264" fill="#bf4520" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.08em">9.2</text>
+
+        <!-- L2 — Adapter do provider -->
+        <rect x="120" y="296" width="840" height="72" fill="#ececec"/>
+        <line x1="120" y1="368" x2="960" y2="368" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
+        <text x="140" y="336" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">L2</text>
+        <text x="184" y="328" fill="#2d3142" font-size="16" font-weight="600" font-family="'Geist', sans-serif">Adapter do provider</text>
+        <text x="184" y="346" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace">DevPaymentProvider · DevRefundProvider</text>
+        <text x="480" y="328" fill="#2d3142" font-size="10" font-family="'Geist Mono', monospace">cenários controlados e sequências de falha</text>
+        <text x="480" y="346" fill="#2d3142" font-size="10" font-family="'Geist Mono', monospace">ledger idempotente por identidade · limite 10 mil</text>
+        <text x="940" y="336" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.08em">9.1 · 9.3</text>
+
+        <!-- L1 — Provider externo (futuro) -->
+        <rect x="120" y="368" width="840" height="72" fill="#f5f5f5"/>
+        <rect x="124" y="372" width="832" height="64" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="140" y="408" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">L1</text>
+        <text x="184" y="400" fill="#4f5d75" font-size="16" font-weight="600" font-family="'Geist', sans-serif">Provider externo</text>
+        <text x="184" y="418" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace">gateway real · fase 11</text>
+        <text x="480" y="400" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace">chave de idempotência = attemptId / refundId</text>
+        <text x="480" y="418" fill="#4f5d75" font-size="10" font-family="'Geist Mono', monospace">validade da chave maior que o prazo de 12 h</text>
+        <text x="940" y="408" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.08em">CONTRATO</text>
+
+        <!-- Caption -->
+        <text x="120" y="480" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">CAMADA FOCAL</text>
+        <text x="232" y="480" fill="#2d3142" font-size="13" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">O decorador protege qualquer adapter do port; o service e o adapter não sabem que ele existe.</text>
+
+        <!-- Legend -->
+        <line x1="120" y1="504" x2="960" y2="504" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="120" y="520" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGENDA</text>
+        <rect x="120" y="532" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="140" y="540" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Foco da fase</text>
+        <rect x="236" y="532" width="14" height="10" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="256" y="540" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Ainda não existe: só o contrato foi definido</text>
+        <text x="500" y="540" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">9.x</text>
+        <text x="524" y="540" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Etapa que introduziu os controles</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
