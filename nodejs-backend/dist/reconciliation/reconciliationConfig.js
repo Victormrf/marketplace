@@ -4,12 +4,14 @@ exports.MAX_RECONCILE_BATCH_SIZE = exports.MAX_RECONCILE_STALE_AFTER_MS = export
 exports.reconciliationConfig = reconciliationConfig;
 const customErrors_1 = require("../utils/customErrors");
 exports.DEFAULT_RECONCILE_MIN_AGE_MS = 60000;
-exports.DEFAULT_RECONCILE_STALE_AFTER_MS = 86400000;
+/** 12 h: well inside the ~24 h idempotency key lifetime common among providers. */
+exports.DEFAULT_RECONCILE_STALE_AFTER_MS = 12 * 3600000;
 exports.DEFAULT_RECONCILE_BATCH_SIZE = 100;
 /** Above the 9.6 s worst case of one provider request with the 9.2 defaults. */
 exports.MIN_RECONCILE_MIN_AGE_MS = 15000;
 exports.MAX_RECONCILE_MIN_AGE_MS = 86400000;
-exports.MAX_RECONCILE_STALE_AFTER_MS = 30 * 86400000;
+/** 23 h: a repeat past the provider's key lifetime could charge again. */
+exports.MAX_RECONCILE_STALE_AFTER_MS = 23 * 3600000;
 exports.MAX_RECONCILE_BATCH_SIZE = 1000;
 function parseInteger(name, raw, fallback, min, max) {
     if (raw === undefined || raw.trim() === "") {

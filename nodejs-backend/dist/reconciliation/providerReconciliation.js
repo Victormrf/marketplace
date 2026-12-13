@@ -86,22 +86,44 @@ function discoverReconcilable(source, createdBefore, batchSize) {
     });
 }
 function isPending(state, target) {
-    return (state !== null &&
-        state.status === target.pendingStatus &&
+    if (state === null) {
+        return false;
+    }
+    if (target.resume && state.status === target.resume.status) {
+        return true;
+    }
+    return (state.status === target.pendingStatus &&
         (!target.requiresMissingReference || state.providerReference === null));
 }
 /**
  * Repeats the provisioning call with the same identity (C1). Only a provider
  * answer changes state (C2); conditional writes in the repositories keep a
- * concurrent run or request from applying the outcome twice (C5).
+ * concurrent run or request from applying the outcome twice (C5). A record
+ * in the target's resume status is first moved on by its own call.
  */
-function reconcileRecord(id, target) {
+function reconcileRecord(id, target, changedBefore) {
     return __awaiter(this, void 0, void 0, function* () {
-        if (!isPending(yield target.read(id), target)) {
+        var _a;
+        const before = yield target.read(id);
+        if (!isPending(before, target)) {
             return "skipped";
         }
+        // Discovery looks at creation. A record changed within the grace period,
+        // such as a refund another run just moved out of REQUESTED, may be in the
+        // middle of its own provider call, so it is left alone.
+        if (changedBefore && before.updatedAt >= changedBefore) {
+            return "skipped";
+        }
+        // Keep the value, not the object: the read may be a live reference.
+        const statusBefore = before.status;
+        const resuming = ((_a = target.resume) === null || _a === void 0 ? void 0 : _a.status) === statusBefore;
         try {
-            yield target.provision(id);
+            if (resuming && target.resume) {
+                yield target.resume.call(id);
+            }
+            else {
+                yield target.provision(id);
+            }
             return "reconciled";
         }
         catch (error) {
@@ -116,8 +138,11 @@ function reconcileRecord(id, target) {
             }
             if (error instanceof customErrors_1.ConflictError ||
                 error instanceof customErrors_1.ObjectNotFoundError) {
-                // Expected only when the record moved on concurrently.
-                return isPending(yield target.read(id), target) ? "error" : "skipped";
+                // Expected only when the record moved on concurrently: another run won
+                // the move out of the resume status, or settled it meanwhile.
+                const after = yield target.read(id);
+                const movedOn = !isPending(after, target) || after.status !== statusBefore;
+                return movedOn ? "skipped" : "error";
             }
             return "error";
         }
@@ -130,10 +155,16 @@ function emptyCounts() {
         still_pending: 0,
         skipped: 0,
         error: 0,
+        stale_manual_review: 0,
         would_reconcile: 0,
     };
 }
-/** One sequential pass over the selected kinds; a failing record never stops the run. */
+/**
+ * One sequential pass over the selected kinds; a failing record never stops
+ * the run. A record older than `staleAfterMs` is never sent to the provider:
+ * its idempotency key may have expired there, so a repeat could charge or
+ * refund again. It is reported as `stale_manual_review` and left as it is.
+ */
 function runProviderReconciliation(options) {
     return __awaiter(this, void 0, void 0, function* () {
         var _a, e_1, _b, _c;
@@ -169,18 +200,26 @@ function runProviderReconciliation(options) {
                             provider: kind,
                             recordId: candidate.id,
                             durationMs: startedAt.getTime() - candidate.createdAt.getTime(),
+                            dryRun,
                         });
                         if (!dryRun) {
                             metrics.reconciliationStale(kind);
                         }
                     }
                     let result;
-                    if (dryRun) {
+                    if (stale) {
+                        // No provider call, in a dry run or not (revised C4).
+                        result = "stale_manual_review";
+                        if (!dryRun) {
+                            metrics.reconciliationRecord(kind, result);
+                        }
+                    }
+                    else if (dryRun) {
                         result = "would_reconcile";
                     }
                     else {
                         try {
-                            result = yield reconcileRecord(candidate.id, target);
+                            result = yield reconcileRecord(candidate.id, target, createdBefore);
                         }
                         catch (_m) {
                             // A failed read must not stop the remaining records.

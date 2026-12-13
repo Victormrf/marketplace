@@ -50,6 +50,7 @@ function formatReconciliationSummary(summary) {
         pending: summary.records
             .filter((record) => record.result === "still_pending" ||
             record.result === "error" ||
+            record.result === "stale_manual_review" ||
             record.result === "would_reconcile")
             .map((record) => ({
             kind: record.kind,

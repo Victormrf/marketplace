@@ -53,6 +53,7 @@ export const RECONCILIATION_RESULTS = [
   "still_pending",
   "skipped",
   "error",
+  "stale_manual_review",
 ] as const;
 
 export type ProviderName = (typeof PROVIDER_NAMES)[number];

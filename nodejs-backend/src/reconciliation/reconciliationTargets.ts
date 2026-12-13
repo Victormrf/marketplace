@@ -33,9 +33,10 @@ export function paymentReconciliationTarget(
 
 export function refundReconciliationTarget(
   repository: RefundRepository = new RefundRepository(),
-  service: Pick<RefundService, "provisionRefund"> = new RefundService(
-    repository,
-  ),
+  service: Pick<
+    RefundService,
+    "provisionRefund" | "resumeRequestedRefund"
+  > = new RefundService(repository),
 ): ReconciliationTarget {
   return {
     source: repository,
@@ -43,6 +44,10 @@ export function refundReconciliationTarget(
     requiresMissingReference: false,
     read: (id) => repository.findById(id),
     provision: (id) => service.provisionRefund(id),
+    resume: {
+      status: "REQUESTED",
+      call: (id) => service.resumeRequestedRefund(id),
+    },
     declinedStatuses: ["DECLINED", "FAILED"],
     isDefinitive: isRefundDefinitive,
     isStillPending: isRefundStillPending,

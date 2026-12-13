@@ -39,6 +39,7 @@ exports.RECONCILIATION_RESULTS = [
     "still_pending",
     "skipped",
     "error",
+    "stale_manual_review",
 ];
 // Instrumentation is best effort and never changes a business response.
 function safely(operation) {

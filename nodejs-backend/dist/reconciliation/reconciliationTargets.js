@@ -27,6 +27,10 @@ function refundReconciliationTarget(repository = new refundRepository_1.RefundRe
         requiresMissingReference: false,
         read: (id) => repository.findById(id),
         provision: (id) => service.provisionRefund(id),
+        resume: {
+            status: "REQUESTED",
+            call: (id) => service.resumeRequestedRefund(id),
+        },
         declinedStatuses: ["DECLINED", "FAILED"],
         isDefinitive: providerReconciliation_1.isRefundDefinitive,
         isStillPending: providerReconciliation_1.isRefundStillPending,

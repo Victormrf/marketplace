@@ -45,6 +45,8 @@ export type ReconcilableSource = {
 export type ReconcilableState = {
   status: string;
   providerReference: string | null;
+  /** Last change; a record changed within the grace period may be in use. */
+  updatedAt: Date;
 };
 
 /** What the runner needs from each kind: discovery, a fresh read and the provisioning call. */
@@ -56,6 +58,15 @@ export type ReconciliationTarget = {
   requiresMissingReference: boolean;
   read(id: string): Promise<ReconcilableState | null>;
   provision(id: string): Promise<unknown>;
+  /**
+   * An earlier status the provider was never called in. Its own call makes
+   * a conditional move to `pendingStatus` and then provisions; refunds use
+   * it for REQUESTED.
+   */
+  resume?: {
+    status: string;
+    call(id: string): Promise<unknown>;
+  };
   /** Status that confirms a definitive answer was applied. */
   declinedStatuses: readonly string[];
   isDefinitive(error: unknown): boolean;
@@ -80,10 +91,13 @@ export type ReconciliationOptions = {
   logger?: Pick<Logger, "info" | "warn">;
 };
 
+/** Results a run can report; dry runs report `would_reconcile` instead of calling. */
+export type ReconciliationOutcome = ReconciliationResult | "would_reconcile";
+
 export type ReconciliationRecordOutcome = {
   kind: ReconciliationKind;
   id: string;
-  result: ReconciliationResult | "would_reconcile";
+  result: ReconciliationOutcome;
   stale: boolean;
 };
 
@@ -91,10 +105,7 @@ export type ReconciliationSummary = {
   dryRun: boolean;
   startedAt: string;
   durationMs: number;
-  counts: Record<
-    ReconciliationKind,
-    Record<ReconciliationResult | "would_reconcile", number>
-  >;
+  counts: Record<ReconciliationKind, Record<ReconciliationOutcome, number>>;
   stale: Record<ReconciliationKind, number>;
   records: ReconciliationRecordOutcome[];
 };
@@ -163,9 +174,16 @@ export async function* discoverReconcilable(
 function isPending(
   state: ReconcilableState | null,
   target: ReconciliationTarget,
-): boolean {
+): state is ReconcilableState {
+  if (state === null) {
+    return false;
+  }
+
+  if (target.resume && state.status === target.resume.status) {
+    return true;
+  }
+
   return (
-    state !== null &&
     state.status === target.pendingStatus &&
     (!target.requiresMissingReference || state.providerReference === null)
   );
@@ -174,18 +192,38 @@ function isPending(
 /**
  * Repeats the provisioning call with the same identity (C1). Only a provider
  * answer changes state (C2); conditional writes in the repositories keep a
- * concurrent run or request from applying the outcome twice (C5).
+ * concurrent run or request from applying the outcome twice (C5). A record
+ * in the target's resume status is first moved on by its own call.
  */
 export async function reconcileRecord(
   id: string,
   target: ReconciliationTarget,
+  changedBefore?: Date,
 ): Promise<ReconciliationResult> {
-  if (!isPending(await target.read(id), target)) {
+  const before = await target.read(id);
+
+  if (!isPending(before, target)) {
     return "skipped";
   }
 
+  // Discovery looks at creation. A record changed within the grace period,
+  // such as a refund another run just moved out of REQUESTED, may be in the
+  // middle of its own provider call, so it is left alone.
+  if (changedBefore && before.updatedAt >= changedBefore) {
+    return "skipped";
+  }
+
+  // Keep the value, not the object: the read may be a live reference.
+  const statusBefore = before.status;
+  const resuming = target.resume?.status === statusBefore;
+
   try {
-    await target.provision(id);
+    if (resuming && target.resume) {
+      await target.resume.call(id);
+    } else {
+      await target.provision(id);
+    }
+
     return "reconciled";
   } catch (error) {
     if (target.isStillPending(error)) {
@@ -204,29 +242,37 @@ export async function reconcileRecord(
       error instanceof ConflictError ||
       error instanceof ObjectNotFoundError
     ) {
-      // Expected only when the record moved on concurrently.
-      return isPending(await target.read(id), target) ? "error" : "skipped";
+      // Expected only when the record moved on concurrently: another run won
+      // the move out of the resume status, or settled it meanwhile.
+      const after = await target.read(id);
+      const movedOn =
+        !isPending(after, target) || after.status !== statusBefore;
+
+      return movedOn ? "skipped" : "error";
     }
 
     return "error";
   }
 }
 
-function emptyCounts(): Record<
-  ReconciliationResult | "would_reconcile",
-  number
-> {
+function emptyCounts(): Record<ReconciliationOutcome, number> {
   return {
     reconciled: 0,
     declined: 0,
     still_pending: 0,
     skipped: 0,
     error: 0,
+    stale_manual_review: 0,
     would_reconcile: 0,
   };
 }
 
-/** One sequential pass over the selected kinds; a failing record never stops the run. */
+/**
+ * One sequential pass over the selected kinds; a failing record never stops
+ * the run. A record older than `staleAfterMs` is never sent to the provider:
+ * its idempotency key may have expired there, so a repeat could charge or
+ * refund again. It is reported as `stale_manual_review` and left as it is.
+ */
 export async function runProviderReconciliation(
   options: ReconciliationOptions,
 ): Promise<ReconciliationSummary> {
@@ -267,6 +313,7 @@ export async function runProviderReconciliation(
           provider: kind,
           recordId: candidate.id,
           durationMs: startedAt.getTime() - candidate.createdAt.getTime(),
+          dryRun,
         });
 
         if (!dryRun) {
@@ -274,13 +321,20 @@ export async function runProviderReconciliation(
         }
       }
 
-      let result: ReconciliationResult | "would_reconcile";
+      let result: ReconciliationOutcome;
 
-      if (dryRun) {
+      if (stale) {
+        // No provider call, in a dry run or not (revised C4).
+        result = "stale_manual_review";
+
+        if (!dryRun) {
+          metrics.reconciliationRecord(kind, result);
+        }
+      } else if (dryRun) {
         result = "would_reconcile";
       } else {
         try {
-          result = await reconcileRecord(candidate.id, target);
+          result = await reconcileRecord(candidate.id, target, createdBefore);
         } catch {
           // A failed read must not stop the remaining records.
           result = "error";
