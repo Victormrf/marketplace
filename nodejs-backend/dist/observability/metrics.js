@@ -9,7 +9,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.metrics = exports.PROVIDER_CIRCUIT_STATES = exports.PROVIDER_ATTEMPT_RESULTS = exports.PROVIDER_NAMES = exports.CACHE_INVALIDATION_REASONS = exports.CACHE_OPERATION_OUTCOMES = exports.CACHE_OPERATIONS = exports.CACHE_REQUEST_RESULTS = exports.CACHE_NAMES = void 0;
+exports.metrics = exports.RECONCILIATION_RESULTS = exports.PROVIDER_CIRCUIT_STATES = exports.PROVIDER_ATTEMPT_RESULTS = exports.PROVIDER_NAMES = exports.CACHE_INVALIDATION_REASONS = exports.CACHE_OPERATION_OUTCOMES = exports.CACHE_OPERATIONS = exports.CACHE_REQUEST_RESULTS = exports.CACHE_NAMES = void 0;
 exports.createMetrics = createMetrics;
 exports.isMetricsScrape = isMetricsScrape;
 exports.metricsHandler = metricsHandler;
@@ -33,6 +33,14 @@ exports.PROVIDER_ATTEMPT_RESULTS = [
     "error",
 ];
 exports.PROVIDER_CIRCUIT_STATES = ["closed", "half_open", "open"];
+exports.RECONCILIATION_RESULTS = [
+    "reconciled",
+    "declined",
+    "still_pending",
+    "skipped",
+    "error",
+    "stale_manual_review",
+];
 // Instrumentation is best effort and never changes a business response.
 function safely(operation) {
     try {
@@ -178,6 +186,18 @@ function createMetrics(enabled = false, processMetrics = true) {
         labelNames: ["provider"],
         registers,
     });
+    const reconciliationRecords = new prom_client_1.Counter({
+        name: "marketplace_reconciliation_records_total",
+        help: "Ambiguous payment attempts and refunds handled by reconciliation, by kind and result; dry runs are not counted.",
+        labelNames: ["kind", "result"],
+        registers,
+    });
+    const reconciliationStale = new prom_client_1.Counter({
+        name: "marketplace_reconciliation_stale_records_total",
+        help: "Records found pending longer than the stale threshold, once per reconciliation run that saw them.",
+        labelNames: ["kind"],
+        registers,
+    });
     const cacheSingleflightShared = new prom_client_1.Counter({
         name: "marketplace_cache_singleflight_shared_total",
         help: "Cache misses that reused an in-flight database load in this process.",
@@ -286,6 +306,17 @@ function createMetrics(enabled = false, processMetrics = true) {
             const value = exports.PROVIDER_CIRCUIT_STATES.indexOf(state);
             if (exports.PROVIDER_NAMES.includes(provider) && value >= 0) {
                 update(() => providerCircuitState.set({ provider }, value));
+            }
+        },
+        reconciliationRecord(kind, result) {
+            if (exports.PROVIDER_NAMES.includes(kind) &&
+                exports.RECONCILIATION_RESULTS.includes(result)) {
+                update(() => reconciliationRecords.inc({ kind, result }));
+            }
+        },
+        reconciliationStale(kind) {
+            if (exports.PROVIDER_NAMES.includes(kind)) {
+                update(() => reconciliationStale.inc({ kind }));
             }
         },
         cacheSingleflightShared(cache) {

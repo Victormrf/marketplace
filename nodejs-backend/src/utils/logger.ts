@@ -57,6 +57,9 @@ const events = [
   "provider.circuit.opened",
   "provider.circuit.half_opened",
   "provider.circuit.closed",
+  "reconciliation.run.started",
+  "reconciliation.run.completed",
+  "reconciliation.record.stale",
 ] as const;
 type LogEvent = (typeof events)[number];
 
@@ -73,6 +76,8 @@ type LogContext = {
   attempt?: number;
   count?: number;
   provider?: "payment" | "refund";
+  recordId?: string;
+  dryRun?: boolean;
 };
 
 type LogRecord = {
@@ -138,6 +143,17 @@ function safeContext(input: LogContext): LogContext {
   }
   if (input.provider === "payment" || input.provider === "refund") {
     result.provider = input.provider;
+  }
+  if (
+    typeof input.recordId === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+      input.recordId,
+    )
+  ) {
+    result.recordId = input.recordId;
+  }
+  if (typeof input.dryRun === "boolean") {
+    result.dryRun = input.dryRun;
   }
   for (const field of ["attempt", "count"] as const) {
     if (Number.isSafeInteger(input[field]) && input[field]! >= 0) {

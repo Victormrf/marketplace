@@ -53,6 +53,8 @@ provider.calls; // [{ scenario: "unavailable" }]
   o último item se repete. Sequência vazia é recusada.
 - `wait` substitui o `setTimeout` em `slow` e `hang`, sem atraso real.
 - `callCount` e `calls` são por instância; `calls` devolve uma cópia.
+- `recordCalls: false` desliga a lista `calls` (fica vazia); `callCount`
+  continua contando. O padrão é ligado, para os testes (9.3b).
 
 ## Variáveis de ambiente
 
@@ -62,6 +64,7 @@ provider.calls; // [{ scenario: "unavailable" }]
 | `REFUND_PROVIDER_SCENARIO` | Um cenário de refund ou sequência separada por vírgulas (até 20) | `success` |
 | `PROVIDER_SIMULATED_LATENCY_MS` | Inteiro de 0 a 60.000 | 2.000 |
 | `PROVIDER_SIMULATED_HANG_MS` | Inteiro de 1 a 3.600.000 | 300.000 |
+| `PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES` | Inteiro de 1 a 1.000.000 | 10.000 |
 
 - Os nomes são em minúsculas. Valor desconhecido, item vazio na sequência ou
   número fora do limite impedem a aplicação de subir, com erro que nomeia a
@@ -135,11 +138,32 @@ Logs só nas transições do breaker: `provider.circuit.opened` (warn, com
 `count` de falhas e `durationMs` aberto), `provider.circuit.half_opened` e
 `provider.circuit.closed` (info). Nenhum log por tentativa e nenhum ID.
 
+## Memória do simulador (9.3b)
+
+O simulador roda dentro do processo da API e as instâncias criadas na carga do
+módulo vivem tanto quanto ele. Para não crescer a cada requisição:
+
+- **Registro de chamadas:** as instâncias da carga do módulo (as únicas usadas
+  pela API e pelo job) são montadas com `recordSimulatorCalls: false`. Um
+  simulador criado diretamente, ou pela factory sem essa opção, continua
+  registrando, como os testes esperam.
+- **Ledger com limite:** o `ProcessingLedger` guarda no máximo
+  `PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES` identidades e descarta as mais
+  antigas ao passar do limite (`evictedCount` conta os descartes). **Uma
+  identidade descartada perde a idempotência simulada**: uma nova chamada com ela
+  conta como um novo processamento. O ledger também se perde quando o processo
+  reinicia; um provider real guarda esse registro do lado dele.
+
 ## Trava de produção
 
 Com `NODE_ENV=production`, qualquer cenário diferente de `success`, em pagamento
 ou refund, interrompe a inicialização com
 `Simulated provider scenarios other than success are not allowed when NODE_ENV=production`.
+
+O simulador com `success` continua aceito em produção. Recusá-lo também estava
+previsto na 9.3b, mas foi adiado porque o harness de carga (`load/control.js` e
+`load/write-executor.js`) sobe a API com `NODE_ENV=production`. A decisão fica com
+o orquestrador, junto com o ajuste do harness.
 
 ## Antes: linha de base sem resiliência (08/12/2026)
 

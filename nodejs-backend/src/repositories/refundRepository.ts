@@ -1,6 +1,10 @@
 import type { Prisma, RefundStatus } from "@prisma/client";
 import prisma from "../config/db";
 import type { CreateRefundInput, RefundReadFilters } from "../types/refund";
+import type {
+  ReconciliationCandidate,
+  ReconciliationCursor,
+} from "../types/reconciliation";
 import { ConflictError, ObjectNotFoundError } from "../utils/customErrors";
 
 const refundSelect = {
@@ -98,6 +102,33 @@ export class RefundRepository {
         },
         select: refundSelect,
       });
+    });
+  }
+  /**
+   * REQUESTED and PROCESSING refunds created before the cutoff, oldest first,
+   * in keyset pages. Read-only; no row is locked.
+   */
+  async findReconcilable(
+    createdBefore: Date,
+    after: ReconciliationCursor | null,
+    take: number,
+  ): Promise<ReconciliationCandidate[]> {
+    return prisma.refund.findMany({
+      where: {
+        status: { in: ["REQUESTED", "PROCESSING"] },
+        createdAt: { lt: createdBefore },
+        ...(after
+          ? {
+              OR: [
+                { createdAt: { gt: after.createdAt } },
+                { createdAt: after.createdAt, id: { gt: after.id } },
+              ],
+            }
+          : {}),
+      },
+      select: { id: true, createdAt: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take,
     });
   }
   async findById(id: string): Promise<RefundRecord | null> {
@@ -204,6 +235,42 @@ export class RefundRepository {
       return tx.refund.findUnique({ where: { id }, select: refundSelect });
     });
   }
+  /**
+   * Moves a refund from REQUESTED to PROCESSING only if it is still REQUESTED.
+   * Unlike `transition`, a refund already in PROCESSING is not returned: only
+   * the caller that made the move gets the record, so concurrent callers
+   * cannot both go on to call the provider. Returns null otherwise.
+   */
+  async claimRequested(id: string): Promise<RefundRecord | null> {
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const identity = await tx.refund.findUnique({
+        where: { id },
+        select: { paymentAttemptId: true },
+      });
+
+      if (!identity) {
+        return null;
+      }
+
+      // Same lock order as `transition`, so the two never deadlock.
+      await tx.$queryRaw`SELECT "id" FROM "payment_attempt" WHERE "id" = ${identity.paymentAttemptId} FOR UPDATE`;
+
+      const claimed = await tx.refund.updateMany({
+        where: { id, status: "REQUESTED" },
+        data: { status: "PROCESSING" },
+      });
+
+      if (claimed.count !== 1) {
+        return null;
+      }
+
+      return tx.refund.findUniqueOrThrow({
+        where: { id },
+        select: refundSelect,
+      });
+    });
+  }
+
   async setProviderReference(
     id: string,
     providerReference: string,
@@ -223,8 +290,15 @@ export class RefundRepository {
         where: { id, providerReference: null },
         data: { providerReference },
       });
-      if (result.count !== 1)
+      if (result.count !== 1) {
+        // A concurrent writer won; the same reference is the same outcome.
+        const winner = await tx.refund.findUniqueOrThrow({
+          where: { id },
+          select: refundSelect,
+        });
+        if (winner.providerReference === providerReference) return winner;
         throw new ConflictError("Refund reference changed concurrently");
+      }
       return tx.refund.findUniqueOrThrow({
         where: { id },
         select: refundSelect,

@@ -52,6 +52,7 @@
     "test:payments": "npm run build && node --test tests/payments.integration.test.js",
     "test:refunds": "npm run build && node --test tests/refunds.integration.test.js",
     "job:deliveries": "npm run build && node dist/jobs/deliveryStatusUpdater.js",
+    "job:providers:reconcile": "node dist/jobs/providerReconciliationJob.js",
     "test:deliveries": "npm run build && node --test tests/deliveries.integration.test.js",
     "test:reviews": "npm run build && node --test tests/reviews.integration.test.js",
     "test:dashboard": "npm run build && node --test tests/dashboard.integration.test.js",
@@ -75,7 +76,9 @@
     "test:product-cache:integration": "npm run build && node --test --test-concurrency=1 tests/product-cache.integration.test.js",
     "test:provider-scenarios": "npm run build && node --test tests/provider-scenarios.test.js",
     "test:provider-resilience": "npm run build && node --test tests/provider-resilience.test.js",
-    "test:provider-resilience:http": "npm run build && node --test --test-concurrency=1 tests/provider-resilience-http.integration.test.js"
+    "test:provider-resilience:http": "npm run build && node --test --test-concurrency=1 tests/provider-resilience-http.integration.test.js",
+    "test:provider-reconciliation": "npm run build && node --test tests/provider-reconciliation.test.js",
+    "test:provider-reconciliation:integration": "npm run build && node --test --test-concurrency=1 tests/provider-reconciliation.integration.test.js"
   },
   "keywords": [],
   "author": "",

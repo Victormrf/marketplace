@@ -47,7 +47,17 @@ export const PROVIDER_ATTEMPT_RESULTS = [
 ] as const;
 export const PROVIDER_CIRCUIT_STATES = ["closed", "half_open", "open"] as const;
 
+export const RECONCILIATION_RESULTS = [
+  "reconciled",
+  "declined",
+  "still_pending",
+  "skipped",
+  "error",
+  "stale_manual_review",
+] as const;
+
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
+export type ReconciliationResult = (typeof RECONCILIATION_RESULTS)[number];
 export type ProviderAttemptResult = (typeof PROVIDER_ATTEMPT_RESULTS)[number];
 export type ProviderCircuitState = (typeof PROVIDER_CIRCUIT_STATES)[number];
 
@@ -197,6 +207,18 @@ export function createMetrics(enabled = false, processMetrics = true) {
     labelNames: ["provider"] as const,
     registers,
   });
+  const reconciliationRecords = new Counter({
+    name: "marketplace_reconciliation_records_total",
+    help: "Ambiguous payment attempts and refunds handled by reconciliation, by kind and result; dry runs are not counted.",
+    labelNames: ["kind", "result"] as const,
+    registers,
+  });
+  const reconciliationStale = new Counter({
+    name: "marketplace_reconciliation_stale_records_total",
+    help: "Records found pending longer than the stale threshold, once per reconciliation run that saw them.",
+    labelNames: ["kind"] as const,
+    registers,
+  });
   const cacheSingleflightShared = new Counter({
     name: "marketplace_cache_singleflight_shared_total",
     help: "Cache misses that reused an in-flight database load in this process.",
@@ -332,6 +354,19 @@ export function createMetrics(enabled = false, processMetrics = true) {
 
       if (PROVIDER_NAMES.includes(provider) && value >= 0) {
         update(() => providerCircuitState.set({ provider }, value));
+      }
+    },
+    reconciliationRecord(kind: ProviderName, result: ReconciliationResult) {
+      if (
+        PROVIDER_NAMES.includes(kind) &&
+        RECONCILIATION_RESULTS.includes(result)
+      ) {
+        update(() => reconciliationRecords.inc({ kind, result }));
+      }
+    },
+    reconciliationStale(kind: ProviderName) {
+      if (PROVIDER_NAMES.includes(kind)) {
+        update(() => reconciliationStale.inc({ kind }));
       }
     },
     cacheSingleflightShared(cache: CacheName) {
