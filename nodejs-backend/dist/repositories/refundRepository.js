@@ -72,13 +72,13 @@ class RefundRepository {
         });
     }
     /**
-     * PROCESSING refunds created before the cutoff, oldest first, in keyset
-     * pages. Read-only; no row is locked.
+     * REQUESTED and PROCESSING refunds created before the cutoff, oldest first,
+     * in keyset pages. Read-only; no row is locked.
      */
     findReconcilable(createdBefore, after, take) {
         return __awaiter(this, void 0, void 0, function* () {
             return db_1.default.refund.findMany({
-                where: Object.assign({ status: "PROCESSING", createdAt: { lt: createdBefore } }, (after
+                where: Object.assign({ status: { in: ["REQUESTED", "PROCESSING"] }, createdAt: { lt: createdBefore } }, (after
                     ? {
                         OR: [
                             { createdAt: { gt: after.createdAt } },
@@ -178,6 +178,38 @@ class RefundRepository {
                 if (updated.count !== 1)
                     throw new customErrors_1.ConflictError("Refund changed concurrently");
                 return tx.refund.findUnique({ where: { id }, select: refundSelect });
+            }));
+        });
+    }
+    /**
+     * Moves a refund from REQUESTED to PROCESSING only if it is still REQUESTED.
+     * Unlike `transition`, a refund already in PROCESSING is not returned: only
+     * the caller that made the move gets the record, so concurrent callers
+     * cannot both go on to call the provider. Returns null otherwise.
+     */
+    claimRequested(id) {
+        return __awaiter(this, void 0, void 0, function* () {
+            return db_1.default.$transaction((tx) => __awaiter(this, void 0, void 0, function* () {
+                const identity = yield tx.refund.findUnique({
+                    where: { id },
+                    select: { paymentAttemptId: true },
+                });
+                if (!identity) {
+                    return null;
+                }
+                // Same lock order as `transition`, so the two never deadlock.
+                yield tx.$queryRaw `SELECT "id" FROM "payment_attempt" WHERE "id" = ${identity.paymentAttemptId} FOR UPDATE`;
+                const claimed = yield tx.refund.updateMany({
+                    where: { id, status: "REQUESTED" },
+                    data: { status: "PROCESSING" },
+                });
+                if (claimed.count !== 1) {
+                    return null;
+                }
+                return tx.refund.findUniqueOrThrow({
+                    where: { id },
+                    select: refundSelect,
+                });
             }));
         });
     }

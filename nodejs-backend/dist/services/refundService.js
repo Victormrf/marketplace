@@ -81,6 +81,21 @@ class RefundService {
             return this.provisionRefund(processing.id);
         });
     }
+    /**
+     * Resumes a refund left in REQUESTED, for example by a crash between its
+     * creation and the move to PROCESSING. The provider was never called in
+     * that state, so moving on is safe. Only the caller that wins the
+     * conditional move calls the provider; any other gets a ConflictError.
+     */
+    resumeRequestedRefund(id) {
+        return __awaiter(this, void 0, void 0, function* () {
+            const claimed = yield this.repository.claimRequested(id);
+            if (!claimed) {
+                throw new customErrors_1.ConflictError("Only REQUESTED refunds can be resumed");
+            }
+            return this.provisionRefund(claimed.id);
+        });
+    }
     provisionRefund(id) {
         return __awaiter(this, void 0, void 0, function* () {
             const current = yield this.repository.findForProvisioning(id);

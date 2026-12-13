@@ -105,8 +105,8 @@ export class RefundRepository {
     });
   }
   /**
-   * PROCESSING refunds created before the cutoff, oldest first, in keyset
-   * pages. Read-only; no row is locked.
+   * REQUESTED and PROCESSING refunds created before the cutoff, oldest first,
+   * in keyset pages. Read-only; no row is locked.
    */
   async findReconcilable(
     createdBefore: Date,
@@ -115,7 +115,7 @@ export class RefundRepository {
   ): Promise<ReconciliationCandidate[]> {
     return prisma.refund.findMany({
       where: {
-        status: "PROCESSING",
+        status: { in: ["REQUESTED", "PROCESSING"] },
         createdAt: { lt: createdBefore },
         ...(after
           ? {
@@ -235,6 +235,42 @@ export class RefundRepository {
       return tx.refund.findUnique({ where: { id }, select: refundSelect });
     });
   }
+  /**
+   * Moves a refund from REQUESTED to PROCESSING only if it is still REQUESTED.
+   * Unlike `transition`, a refund already in PROCESSING is not returned: only
+   * the caller that made the move gets the record, so concurrent callers
+   * cannot both go on to call the provider. Returns null otherwise.
+   */
+  async claimRequested(id: string): Promise<RefundRecord | null> {
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const identity = await tx.refund.findUnique({
+        where: { id },
+        select: { paymentAttemptId: true },
+      });
+
+      if (!identity) {
+        return null;
+      }
+
+      // Same lock order as `transition`, so the two never deadlock.
+      await tx.$queryRaw`SELECT "id" FROM "payment_attempt" WHERE "id" = ${identity.paymentAttemptId} FOR UPDATE`;
+
+      const claimed = await tx.refund.updateMany({
+        where: { id, status: "REQUESTED" },
+        data: { status: "PROCESSING" },
+      });
+
+      if (claimed.count !== 1) {
+        return null;
+      }
+
+      return tx.refund.findUniqueOrThrow({
+        where: { id },
+        select: refundSelect,
+      });
+    });
+  }
+
   async setProviderReference(
     id: string,
     providerReference: string,
