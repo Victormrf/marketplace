@@ -1,11 +1,13 @@
-# Reconciliação de pagamentos e refunds ambíguos — etapa 9.3
+# Reconciliação de pagamentos e refunds ambíguos — etapas 9.3 e 9.3b
 
 Quando o provider não confirma o resultado, a tentativa de pagamento fica em
 `CREATED` sem `providerReference` e o refund fica em `PROCESSING`. Isso acontece
 com resultado desconhecido, timeout, `unavailable` depois das tentativas ou
 breaker aberto. Esses registros bloqueiam um novo pagamento do pedido (`409`) ou
 reservam saldo de refund. O job desta etapa os resolve **sem gerar cobrança nem
-reembolso duplicado**.
+reembolso duplicado**. A 9.3b acrescentou os refunds parados em `REQUESTED` e
+passou a mandar para revisão manual, sem chamar o provider, os registros mais
+antigos que o prazo de idempotência.
 
 Código: `src/reconciliation/`, `src/jobs/providerReconciliationJob.ts`, as
 consultas `findReconcilable` nos repositories e o `ProcessingLedger` em
@@ -16,14 +18,22 @@ consultas `findReconcilable` nos repositories e o `ProcessingLedger` em
 1. **Descoberta** paginada por keyset (`createdAt`, `id`), do mais antigo para o
    mais novo, em lotes de `RECONCILE_BATCH_SIZE`:
    - pagamentos: `status = CREATED`, `providerReference IS NULL`;
-   - refunds: `status = PROCESSING`;
+   - refunds: `status` em `REQUESTED` ou `PROCESSING` (9.3b);
    - nos dois casos, `createdAt` anterior a agora menos `RECONCILE_MIN_AGE_MS`.
-2. **Releitura** do registro logo antes de processar. Se ele já mudou de estado
+2. **Prazo (9.3b).** Um registro criado há mais de `RECONCILE_STALE_AFTER_MS`
+   **não chama o provider**: vira `stale_manual_review`, com log e métrica, e
+   fica como está.
+3. **Releitura** do registro logo antes de processar. Se ele já mudou de estado
    (ou ganhou referência), o resultado é `skipped` e o provider não é chamado.
-3. **Provisionamento com a mesma identidade:** `PaymentService.provisionAttempt`
+   Também é `skipped` o registro **alterado** dentro da carência (`updatedAt`),
+   como um refund que outra execução acabou de tirar de `REQUESTED` e ainda está
+   chamando o provider.
+4. **Provisionamento com a mesma identidade:** `PaymentService.provisionAttempt`
    ou `RefundService.provisionRefund`, pelo provider com a resiliência da 9.2.
-   O port não ganhou método novo.
-4. **Classificação:**
+   Um refund em `REQUESTED` passa antes por `RefundService.resumeRequestedRefund`,
+   que faz a transição condicional `REQUESTED → PROCESSING` e segue para o
+   `provisionRefund`. O port não ganhou método novo.
+5. **Classificação:**
 
 | Resposta | Resultado | Efeito no registro |
 | --- | --- | --- |
@@ -32,9 +42,18 @@ consultas `findReconcilable` nos repositories e o `ProcessingLedger` em
 | Desconhecido, timeout, `unavailable` ou breaker aberto | `still_pending` | Nenhum: fica para a próxima execução |
 | O registro mudou antes ou durante o processamento | `skipped` | Nenhum |
 | Erro inesperado | `error` | Nenhum; os demais registros seguem |
+| Registro além de `RECONCILE_STALE_AFTER_MS` (sem chamada) | `stale_manual_review` | Nenhum: fica para revisão manual |
 
-Nada é marcado como falho por tempo. Com o breaker aberto, o decorador recusa a
-chamada sem chegar ao provider, e o registro fica `still_pending`.
+Nada é marcado como falho por tempo: além do prazo, o job só deixa de chamar o
+provider. Com o breaker aberto, o decorador recusa a chamada sem chegar ao
+provider, e o registro fica `still_pending`.
+
+**Por que parar no prazo.** Providers costumam guardar a chave de idempotência
+por cerca de 24 h. Repetir a chamada depois disso pode virar uma nova cobrança ou
+um novo reembolso. Por isso o padrão é 12 h e a configuração recusa valores acima
+de 23 h. O contrato está documentado nos ports `PaymentProvider` e
+`RefundProvider`: todo adapter deve enviar `paymentAttemptId` / `refundId` como
+chave de idempotência, com validade maior que `RECONCILE_STALE_AFTER_MS`.
 
 ## Segurança com execuções simultâneas
 
@@ -48,6 +67,11 @@ chamada sem chegar ao provider, e o registro fica `still_pending`.
 - **Refund concluído uma vez.** A transição trava a tentativa de pagamento com
   `FOR UPDATE`, atualiza só a partir do status esperado e, se o refund já está
   `COMPLETED`, devolve o registro sem regravar.
+- **Saída de `REQUESTED` uma vez (9.3b).** `claimRequested` faz
+  `UPDATE ... WHERE status = 'REQUESTED'` sob o mesmo lock da transição. Só quem
+  efetivamente moveu o refund recebe o registro e chama o provider; os demais
+  recebem `ConflictError` (`skipped` no job). Diferente de `transition`, um refund
+  que já está em `PROCESSING` não é devolvido como sucesso.
 - **Saldo.** O saldo reembolsável é a soma dos refunds `REQUESTED`, `PROCESSING` e
   `COMPLETED`. Concluir um refund não cria linha nova, então o valor conta uma vez.
 
@@ -66,8 +90,9 @@ npm run job:providers:reconcile -- --payments --dry-run
 ```
 
 - `--payments` ou `--refunds` limita o tipo; sem nenhum dos dois, roda ambos.
-- `--dry-run` lista o que seria reconciliado (`would_reconcile`) sem chamar o
-  provider e sem contar métricas.
+- `--dry-run` lista o que seria reconciliado (`would_reconcile`) e o que iria
+  para revisão manual (`stale_manual_review`), sem chamar o provider e sem contar
+  métricas.
 - Roda uma vez, imprime um resumo em JSON (contagem por tipo e resultado, parados
   e a lista de pendentes) e encerra as conexões. Não sobe servidor HTTP.
 - O processo encerra explicitamente ao fim, porque uma chamada abandonada pelo
@@ -78,7 +103,7 @@ npm run job:providers:reconcile -- --payments --dry-run
 | Variável | Valores | Padrão |
 | --- | --- | --- |
 | `RECONCILE_MIN_AGE_MS` | 15.000 a 86.400.000 | 60.000 |
-| `RECONCILE_STALE_AFTER_MS` | maior que a carência, até 30 dias | 86.400.000 (24 h) |
+| `RECONCILE_STALE_AFTER_MS` | maior que a carência, até 82.800.000 (23 h) | 43.200.000 (12 h) |
 | `RECONCILE_BATCH_SIZE` | 1 a 1.000 | 100 |
 
 A carência mínima de 15 s fica acima do pior caso de 9,6 s de uma requisição com a
@@ -96,10 +121,11 @@ andamento.
 | --- | --- | --- |
 | `reconciliation.run.started` | info | `dryRun` |
 | `reconciliation.run.completed` | info | `dryRun`, `count`, `durationMs` |
-| `reconciliation.record.stale` | warn | `provider` (tipo), `recordId`, `durationMs` (idade) |
+| `reconciliation.record.stale` | warn | `provider` (tipo), `recordId`, `durationMs` (idade), `dryRun` |
 
-Registros parados há mais que `RECONCILE_STALE_AFTER_MS` continuam sendo tentados
-e geram o log e a métrica para revisão manual. O `recordId` é o UUID do registro;
+Registros parados há mais que `RECONCILE_STALE_AFTER_MS` **não são mais tentados**
+(9.3b): geram o log, a métrica de parados e o resultado `stale_manual_review`, e
+aparecem na lista `pending` do resumo para revisão manual. O `recordId` é o UUID do registro;
 nenhum dado do cliente entra no log.
 
 O job roda num processo próprio, que não expõe `/metrics`: as métricas ficam no
@@ -145,6 +171,31 @@ de execução do job e 273 ms do processo inteiro, com os logs de início e fim.
 da medição, um `--dry-run` confirmou que `marketplace_dev` não tinha outros
 registros ambíguos.
 
+## Medição da 9.3b (12/12/2026)
+
+Em `marketplace_dev`, com fixtures próprias, todas removidas ao fim (0 restantes).
+Antes, um `--dry-run` confirmou que não havia outros registros pendentes. Os
+registros foram envelhecidos em `createdAt` e `updatedAt`.
+
+| Caso | Antes | Job com provider fora | Depois | Chamadas ao provider | Processamentos por identidade | Tempo até resolver |
+| --- | --- | --- | --- | --- | --- | --- |
+| Refund em `REQUESTED`, provider fora e depois de volta | `REQUESTED` | `still_pending`, vai a `PROCESSING` | `COMPLETED` com ref | 1 (fora) / 1 (volta) | 1 | 20 ms |
+| Refund em `REQUESTED`, provider saudável | `REQUESTED` | — | `COMPLETED` com ref | 1 | 1 | 23 ms |
+| 3 refunds em `REQUESTED`, duas execuções e um `resumeRequestedRefund` por refund, simultâneos | `REQUESTED` | — | 3 `COMPLETED` com ref | 3 no total (1 por refund) | 1 cada | — |
+| Pagamento `CREATED` sem ref, 13 h (prazo de 12 h) | `CREATED` sem ref | — | `stale_manual_review`, inalterado | 0 | 0 | — |
+| Refund `PROCESSING`, 13 h | `PROCESSING` | — | `stale_manual_review`, inalterado | 0 | 0 | — |
+| Refund `REQUESTED`, 13 h | `REQUESTED` | — | `stale_manual_review`, inalterado | 0 | 0 | — |
+
+- No caso simultâneo, as três chamadas diretas venceram a transição; as duas
+  execuções do job classificaram os três refunds como `skipped`, sem chamar o
+  provider.
+- O `--dry-run` sobre os registros acima do prazo também mostrou
+  `stale_manual_review` (1 pagamento, 2 refunds), sem chamada.
+- **Pelo comando real**, sobre os três registros acima do prazo e um refund novo
+  em `REQUESTED`: saída 0, 78 ms de job e 267 ms de processo. O refund novo foi
+  `reconciled` (`COMPLETED`), os três antigos ficaram `stale_manual_review`, com
+  3 logs `reconciliation.record.stale`, e permaneceram inalterados.
+
 ## Testes
 
 ```powershell
@@ -155,15 +206,19 @@ npm run test:provider-reconciliation
 npm run test:provider-reconciliation:integration
 ```
 
-- `test:provider-reconciliation`: 15 testes unitários, sem banco: simulador
+- `test:provider-reconciliation`: 25 testes unitários, sem banco: simulador
   idempotente e `unknown_after_processing`, paginação, carência e filtros,
   classificação de cada resposta, isolamento de erros, modo de simulação,
-  registros parados, configuração e argumentos.
-- `test:provider-reconciliation:integration`: 15 testes com `marketplace_dev`:
+  registros acima do prazo (sem chamada, também no modo de simulação), registro
+  alterado dentro da carência, status retomado (`REQUESTED`), configuração,
+  argumentos e a memória do simulador (limite do ledger e registro de chamadas).
+- `test:provider-reconciliation:integration`: 20 testes com `marketplace_dev`:
   filtros reais da descoberta, as cinco origens em pagamento e refund, provider
   que continua falhando, recusa durante a reconciliação, duas execuções
   simultâneas, corrida com o provisionamento da própria requisição e com um novo
-  `POST` HTTP, e o fluxo normal de pagamento depois da reconciliação.
+  `POST` HTTP, o fluxo normal de pagamento depois da reconciliação e, na 9.3b,
+  refunds em `REQUESTED` (descoberta, provider fora, retomadas simultâneas,
+  retomada de refund que já saiu de `REQUESTED`) e registros acima do prazo.
 
 ## Proposta de índice (não aplicada)
 
@@ -179,7 +234,7 @@ CREATE INDEX "payment_attempt_reconcile_idx"
 
 CREATE INDEX "refund_reconcile_idx"
   ON "refund" ("createdAt", "id")
-  WHERE "status" = 'PROCESSING';
+  WHERE "status" IN ('REQUESTED', 'PROCESSING');
 ```
 
 Índices parciais ficam pequenos (só os registros pendentes, normalmente poucos) e

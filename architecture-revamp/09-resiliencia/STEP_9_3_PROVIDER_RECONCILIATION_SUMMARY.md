@@ -105,3 +105,83 @@ foram criados, porque índices estão fora do escopo da etapa.
   provider.
 - Medição com uma amostra por origem, em `marketplace_dev`; os scripts de
   medição ficaram fora do repositório.
+
+## 9.3b — correções da reconciliação e do simulador
+
+Data: 12/12/2026. Mesma branch, commits depois de `bdf931d`. Origem: o
+diagnóstico pós-9.3 sobre idempotência fora do processo e memória do simulador.
+
+### O que mudou
+
+- **Memória do simulador:** o registro de chamadas da `ScenarioSequence` ficou
+  opcional (`recordCalls`). Ele continua ligado por padrão e é desligado nas
+  instâncias criadas na carga do módulo, as únicas usadas pela API e pelo job. O
+  `ProcessingLedger` passou a ter limite (`PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES`,
+  padrão 10.000, de 1 a 1.000.000) e descarta as identidades mais antigas. Uma
+  identidade descartada perde a idempotência simulada.
+- **Refunds em `REQUESTED`:** a descoberta passou a incluí-los. O método novo
+  `RefundService.resumeRequestedRefund` chama `RefundRepository.claimRequested`
+  (`UPDATE ... WHERE status = 'REQUESTED'` sob o lock da tentativa de pagamento)
+  e segue para o `provisionRefund`. Só quem fez a transição chama o provider.
+  `requestRefund` e `provisionRefund` não mudaram.
+- **Carência também sobre a última alteração:** o job ignora (`skipped`) um
+  registro com `updatedAt` dentro de `RECONCILE_MIN_AGE_MS`. Sem isso, uma
+  execução que lesse um refund recém-movido por outra para `PROCESSING` também
+  chamaria o provider, porque o `createdAt` era antigo. O teste de concorrência
+  pegou exatamente esse caso.
+- **Prazo (C4 revisada):** acima de `RECONCILE_STALE_AFTER_MS`, o registro não
+  chama mais o provider. Vira `stale_manual_review`, com log, métrica e lugar no
+  `pending` do resumo, inclusive no `--dry-run`. O padrão passou a 12 h, e a
+  configuração recusa valores acima de 23 h.
+- **Contrato de idempotência:** comentários nos ports `PaymentProvider` e
+  `RefundProvider` e nos campos `paymentAttemptId` e `refundId`. A assinatura não
+  mudou.
+
+### Medição (resumo)
+
+| Caso | Resultado | Chamadas ao provider |
+| --- | --- | --- |
+| Refund em `REQUESTED`, provider fora e depois de volta | `still_pending` (vai a `PROCESSING`), depois `COMPLETED` em 20 ms | 1 / 1 |
+| 3 refunds em `REQUESTED`, três chamadores simultâneos | 3 `COMPLETED`, 1 processamento cada | 3 no total |
+| Pagamento `CREATED`, refund `PROCESSING` e refund `REQUESTED` com 13 h | `stale_manual_review`, inalterados | 0 |
+| Comando real (3 acima do prazo + 1 `REQUESTED` novo) | 1 `reconciled`, 3 `stale_manual_review`, saída 0, 78 ms de job | 1 |
+
+Detalhes em [PROVIDER_RECONCILIATION.md](../../nodejs-backend/docs/PROVIDER_RECONCILIATION.md).
+
+### Testes
+
+| Suíte | Resultado |
+| --- | --- |
+| `test:provider-reconciliation` | 25/25 (15 → 25) |
+| `test:provider-reconciliation:integration` | 20/20 (15 → 20) |
+| `test:provider-scenarios` | 17/17, sem alteração |
+| `test:provider-resilience` | 26/26 |
+| `test:provider-resilience:http` | 7/7 |
+| `test:payments` | 14/14 |
+| `test:refunds` | 8/8 |
+| `test:metrics` | 15/15 |
+
+Na suíte da 9.3, dois testes mudaram porque codificavam a regra antiga: registro
+acima do prazo era tentado de novo, e o padrão de `RECONCILE_STALE_AFTER_MS` era
+24 h. O helper `age` dos testes de integração passou a envelhecer também
+`updatedAt`.
+
+### Pendências e limitações da 9.3b
+
+- **Recusa do simulador em produção, adiada por decisão do usuário.** O harness
+  de carga (`load/control.js serve` e `load/write-executor.js`) sobe a API com
+  `NODE_ENV=production`; recusar o simulador ali quebraria a medição de carga. A
+  trava continua recusando só os cenários de falha. Fica para o orquestrador
+  decidir junto com o ajuste do harness, por exemplo com uma variável de opt-in
+  explícita.
+- **Requisição parada entre `REQUESTED` e `PROCESSING` por mais que a carência.**
+  `requestRefund` continua usando a transição idempotente (o handoff proibiu
+  mudar esse método). Se o job retomar o refund antes, a requisição ainda chama o
+  provider com o mesmo `refundId`. A duplicidade fica contida pela idempotência
+  do provider e pelas gravações condicionais. Exige uma requisição travada por
+  mais de 60 s nesse ponto.
+- **Registros acima do prazo ficam parados** até alguém resolvê-los à mão. Não
+  existe ferramenta de revisão manual; a saída é a lista `pending` do resumo e o
+  log `reconciliation.record.stale`.
+- O limite do ledger e o registro de chamadas desligado valem só para o
+  simulador. Com um provider real, o contrato documentado nos ports é que importa.
