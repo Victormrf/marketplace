@@ -68,6 +68,11 @@ export class RefundProviderCircuitOpenError extends Error {
 }
 
 export type RefundProviderInput = {
+  /**
+   * Idempotency key. Every adapter must send it to the provider as the
+   * idempotency key of the refund, so a repeat with the same value never
+   * refunds twice.
+   */
   refundId: string;
   paymentAttemptId: string;
   paymentProviderReference: string;
@@ -80,6 +85,20 @@ export type RefundProviderResult = {
   providerReference: string;
 };
 
+/**
+ * Port to the refund provider.
+ *
+ * Idempotency contract, required from every adapter:
+ * - `refundId` is the provider-side idempotency key. A call repeated with the
+ *   same value must return the original result and never create a second
+ *   refund, whether the first call succeeded, failed or lost its answer.
+ * - The provider must keep that key for longer than RECONCILE_STALE_AFTER_MS
+ *   (12 h by default, at most 23 h). Reconciliation repeats calls only within
+ *   that window and sends older records to manual review.
+ *
+ * A provider that cannot meet this contract must not be plugged in as is:
+ * reconciliation would risk a double refund.
+ */
 export interface RefundProvider {
   createRefund(input: RefundProviderInput): Promise<RefundProviderResult>;
 }
@@ -96,7 +115,9 @@ export class DevRefundProvider implements RefundProvider {
   readonly ledger: ProcessingLedger;
 
   constructor(options: DevRefundProviderOptions = {}) {
-    this.sequence = new ScenarioSequence(options.scenario ?? "success");
+    this.sequence = new ScenarioSequence(options.scenario ?? "success", {
+      recordCalls: options.recordCalls,
+    });
     this.latencyMs = options.latencyMs ?? DEFAULT_SIMULATED_LATENCY_MS;
     this.hangMs = options.hangMs ?? DEFAULT_SIMULATED_HANG_MS;
     this.wait = options.wait ?? realWait;

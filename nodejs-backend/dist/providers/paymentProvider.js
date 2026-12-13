@@ -56,7 +56,9 @@ exports.PaymentProviderCircuitOpenError = PaymentProviderCircuitOpenError;
 class DevPaymentProvider {
     constructor(options = {}) {
         var _a, _b, _c, _d, _e;
-        this.sequence = new simulatedScenarios_1.ScenarioSequence((_a = options.scenario) !== null && _a !== void 0 ? _a : "success");
+        this.sequence = new simulatedScenarios_1.ScenarioSequence((_a = options.scenario) !== null && _a !== void 0 ? _a : "success", {
+            recordCalls: options.recordCalls,
+        });
         this.latencyMs = (_b = options.latencyMs) !== null && _b !== void 0 ? _b : simulatedScenarios_1.DEFAULT_SIMULATED_LATENCY_MS;
         this.hangMs = (_c = options.hangMs) !== null && _c !== void 0 ? _c : simulatedScenarios_1.DEFAULT_SIMULATED_HANG_MS;
         this.wait = (_d = options.wait) !== null && _d !== void 0 ? _d : simulatedScenarios_1.realWait;

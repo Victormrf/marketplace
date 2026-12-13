@@ -40,11 +40,25 @@ export const DEFAULT_SIMULATED_HANG_MS = 300_000;
 export const MAX_SIMULATED_LATENCY_MS = 60_000;
 export const MAX_SIMULATED_HANG_MS = 3_600_000;
 export const MAX_SCENARIO_SEQUENCE_LENGTH = 20;
+export const DEFAULT_LEDGER_MAX_IDENTITIES = 10_000;
+export const MAX_LEDGER_MAX_IDENTITIES = 1_000_000;
 
 export const realWait: SimulatedWait = (ms) =>
   new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+
+function assertLedgerLimit(maxIdentities: number): void {
+  if (
+    !Number.isInteger(maxIdentities) ||
+    maxIdentities < 1 ||
+    maxIdentities > MAX_LEDGER_MAX_IDENTITIES
+  ) {
+    throw new ValidationError(
+      `The processing ledger limit must be an integer between 1 and ${MAX_LEDGER_MAX_IDENTITIES}`,
+    );
+  }
+}
 
 /**
  * In-memory record of what the simulated provider actually processed, by
@@ -52,12 +66,24 @@ export const realWait: SimulatedWait = (ms) =>
  * returns the stored reference without a second effect, like an idempotent
  * provider. Share one ledger between simulators to model a provider that
  * recovers after failing.
+ *
+ * Memory is bounded: past `maxIdentities` the oldest identities are dropped.
+ * A dropped identity loses its simulated idempotency, so processing it again
+ * counts as a new processing. It lives only in this process and is lost on
+ * restart; a real provider keeps this record on its own side.
  */
 export class ProcessingLedger {
+  readonly maxIdentities: number;
+  private evicted = 0;
   private readonly entries = new Map<
     string,
     { providerReference: string; processed: number; requested: number }
   >();
+
+  constructor(maxIdentities: number = DEFAULT_LEDGER_MAX_IDENTITIES) {
+    assertLedgerLimit(maxIdentities);
+    this.maxIdentities = maxIdentities;
+  }
 
   process(identity: string, makeReference: () => string): string {
     const existing = this.entries.get(identity);
@@ -74,8 +100,29 @@ export class ProcessingLedger {
       processed: 1,
       requested: 1,
     });
+    this.evictOldest();
 
     return providerReference;
+  }
+
+  /** Identities currently remembered. */
+  get size(): number {
+    return this.entries.size;
+  }
+
+  /** Identities dropped because the limit was reached. */
+  get evictedCount(): number {
+    return this.evicted;
+  }
+
+  private evictOldest(): void {
+    // A Map iterates in insertion order, so the first key is the oldest.
+    while (this.entries.size > this.maxIdentities) {
+      const oldest = this.entries.keys().next().value as string;
+
+      this.entries.delete(oldest);
+      this.evicted += 1;
+    }
   }
 
   /** Effective processings for one identity: 0 or 1. */
@@ -92,7 +139,7 @@ export class ProcessingLedger {
     return this.entries.get(identity)?.providerReference ?? null;
   }
 
-  /** Total effective processings across all identities. */
+  /** Total effective processings across the identities still remembered. */
   get totalProcessed(): number {
     let total = 0;
 
@@ -110,14 +157,29 @@ export type SimulatedProviderTiming = {
   wait?: SimulatedWait;
   /** Shared processing record; each simulator creates its own by default. */
   ledger?: ProcessingLedger;
+  /**
+   * Keep every call in `calls` for tests. On by default for a simulator built
+   * directly; the factories turn it off so a long-running API does not grow.
+   */
+  recordCalls?: boolean;
+};
+
+export type ScenarioSequenceOptions = {
+  /** Keep every call in `calls`; the count is kept either way. Default: true. */
+  recordCalls?: boolean;
 };
 
 /** Holds the plan and the record of calls shared by the payment and refund simulators. */
 export class ScenarioSequence<TScenario extends string> {
   private readonly steps: readonly TScenario[];
+  private readonly recordCalls: boolean;
   private readonly recorded: SimulatedProviderCall<TScenario>[] = [];
+  private count = 0;
 
-  constructor(plan: ScenarioPlan<TScenario>) {
+  constructor(
+    plan: ScenarioPlan<TScenario>,
+    options: ScenarioSequenceOptions = {},
+  ) {
     const steps: readonly TScenario[] =
       typeof plan === "string" ? [plan] : [...plan];
 
@@ -126,21 +188,27 @@ export class ScenarioSequence<TScenario extends string> {
     }
 
     this.steps = steps;
+    this.recordCalls = options.recordCalls ?? true;
   }
 
   next(): TScenario {
-    const index = Math.min(this.recorded.length, this.steps.length - 1);
+    const index = Math.min(this.count, this.steps.length - 1);
     const scenario = this.steps[index];
 
-    this.recorded.push({ scenario });
+    this.count += 1;
+
+    if (this.recordCalls) {
+      this.recorded.push({ scenario });
+    }
 
     return scenario;
   }
 
   get callCount(): number {
-    return this.recorded.length;
+    return this.count;
   }
 
+  /** Every call in order; empty when the record is turned off. */
   get calls(): SimulatedProviderCall<TScenario>[] {
     return this.recorded.map((call) => ({ ...call }));
   }
@@ -151,6 +219,8 @@ export type ProviderScenarioConfig = {
   refund: readonly RefundProviderScenario[];
   latencyMs: number;
   hangMs: number;
+  /** Overrides PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES for the factories. */
+  ledgerMaxIdentities?: number;
 };
 
 function parsePlan<TScenario extends string>(
@@ -181,7 +251,7 @@ function parsePlan<TScenario extends string>(
   return steps as TScenario[];
 }
 
-function parseDuration(
+function parseBoundedInteger(
   name: string,
   raw: string | undefined,
   fallback: number,
@@ -203,6 +273,19 @@ function parseDuration(
   return value;
 }
 
+/** Identities each simulated ledger remembers; PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES. */
+export function simulatorLedgerLimit(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  return parseBoundedInteger(
+    "PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES",
+    env.PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES,
+    DEFAULT_LEDGER_MAX_IDENTITIES,
+    1,
+    MAX_LEDGER_MAX_IDENTITIES,
+  );
+}
+
 /** Reads the simulated provider configuration; without variables every call succeeds. */
 export function providerScenarioConfig(
   env: NodeJS.ProcessEnv = process.env,
@@ -218,14 +301,14 @@ export function providerScenarioConfig(
       env.REFUND_PROVIDER_SCENARIO,
       REFUND_PROVIDER_SCENARIOS,
     ),
-    latencyMs: parseDuration(
+    latencyMs: parseBoundedInteger(
       "PROVIDER_SIMULATED_LATENCY_MS",
       env.PROVIDER_SIMULATED_LATENCY_MS,
       DEFAULT_SIMULATED_LATENCY_MS,
       0,
       MAX_SIMULATED_LATENCY_MS,
     ),
-    hangMs: parseDuration(
+    hangMs: parseBoundedInteger(
       "PROVIDER_SIMULATED_HANG_MS",
       env.PROVIDER_SIMULATED_HANG_MS,
       DEFAULT_SIMULATED_HANG_MS,

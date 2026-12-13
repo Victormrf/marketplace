@@ -65,6 +65,11 @@ export class PaymentProviderCircuitOpenError extends Error {
 }
 
 export type PaymentProviderAttemptInput = {
+  /**
+   * Idempotency key. Every adapter must send it to the provider as the
+   * idempotency key of the charge, so a repeat with the same value never
+   * charges twice.
+   */
   paymentAttemptId: string;
   orderId: string;
   method: PaymentMethod;
@@ -76,6 +81,20 @@ export type PaymentProviderAttemptResult = {
   providerReference: string;
 };
 
+/**
+ * Port to the payment provider.
+ *
+ * Idempotency contract, required from every adapter:
+ * - `paymentAttemptId` is the provider-side idempotency key. A call repeated
+ *   with the same value must return the original result and never create a
+ *   second charge, whether the first call succeeded, failed or lost its answer.
+ * - The provider must keep that key for longer than RECONCILE_STALE_AFTER_MS
+ *   (12 h by default, at most 23 h). Reconciliation repeats calls only within
+ *   that window and sends older records to manual review.
+ *
+ * A provider that cannot meet this contract must not be plugged in as is:
+ * reconciliation would risk a double charge.
+ */
 export interface PaymentProvider {
   createAttempt(
     input: PaymentProviderAttemptInput,
@@ -94,7 +113,9 @@ export class DevPaymentProvider implements PaymentProvider {
   readonly ledger: ProcessingLedger;
 
   constructor(options: DevPaymentProviderOptions = {}) {
-    this.sequence = new ScenarioSequence(options.scenario ?? "success");
+    this.sequence = new ScenarioSequence(options.scenario ?? "success", {
+      recordCalls: options.recordCalls,
+    });
     this.latencyMs = options.latencyMs ?? DEFAULT_SIMULATED_LATENCY_MS;
     this.hangMs = options.hangMs ?? DEFAULT_SIMULATED_HANG_MS;
     this.wait = options.wait ?? realWait;
