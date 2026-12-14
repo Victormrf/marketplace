@@ -1,7 +1,7 @@
 import { catalogTracing, stopTracing } from "./observability/tracing";
 import express from "express";
 import type { Server } from "node:http";
-import prisma from "./config/db";
+import prisma, { logDatabasePool } from "./config/db";
 import path from "path";
 import { userRoutes } from "./controllers/userController";
 import { authRoutes } from "./controllers/authController";
@@ -125,6 +125,7 @@ process.on("SIGTERM", shutdown);
 if (require.main === module) {
   httpServer = app.listen(PORT, () => {
     postgresCollector.start();
+    logDatabasePool();
     logger.info("server.started", { port: Number(PORT) });
   });
 }
