@@ -336,13 +336,59 @@ test("production refuses any scenario other than success", () => {
       }),
     ValidationError,
   );
+  // Since 10.1, success also needs the explicit opt-in in production.
   assert.deepEqual(
     providerScenarioConfig({
       NODE_ENV: "production",
+      PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true",
       PAYMENT_PROVIDER_SCENARIO: "success",
     }).payment,
     ["success"],
   );
+});
+
+test("production refuses the simulator without the explicit opt-in, even with success", () => {
+  for (const env of [
+    { NODE_ENV: "production" },
+    { NODE_ENV: "production", PAYMENT_PROVIDER_SCENARIO: "success" },
+    { NODE_ENV: "production", PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "false" },
+  ]) {
+    assert.throws(
+      () => providerScenarioConfig(env),
+      (error) =>
+        error instanceof ValidationError &&
+        /PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION=true/.test(error.message),
+    );
+  }
+
+  // The opt-in never lifts the refusal of fault scenarios.
+  assert.throws(
+    () =>
+      providerScenarioConfig({
+        NODE_ENV: "production",
+        PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true",
+        REFUND_PROVIDER_SCENARIO: "unknown",
+      }),
+    /other than success are not allowed/,
+  );
+
+  for (const raw of ["1", "yes", "TRUE"]) {
+    assert.throws(
+      () =>
+        providerScenarioConfig({
+          NODE_ENV: "production",
+          PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: raw,
+        }),
+      /must be true or false/,
+    );
+  }
+
+  // Outside production nothing changes.
+  assert.deepEqual(
+    providerScenarioConfig({ NODE_ENV: "development" }).payment,
+    ["success"],
+  );
+  assert.deepEqual(providerScenarioConfig({}).refund, ["success"]);
 });
 
 test("factories wrap simulators built with the configured plan and timings", async () => {
@@ -438,4 +484,31 @@ test("module load builds the default instances and refuses faults in production"
 
   assert.notEqual(production.status, 0);
   assert.match(production.stderr, /not allowed when NODE_ENV=production/);
+});
+
+test("module load in production starts only with the simulator opt-in", () => {
+  const { spawnSync } = require("node:child_process");
+  const script =
+    'require("./dist/providers/providerFactories.js"); console.log("loaded");';
+  const run = (env) =>
+    spawnSync(process.execPath, ["-e", script], {
+      cwd: require("node:path").join(__dirname, ".."),
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        NODE_ENV: "production",
+        ...env,
+      },
+      encoding: "utf8",
+    });
+
+  const refused = run({ PAYMENT_PROVIDER_SCENARIO: "success" });
+
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION=true/);
+
+  const allowed = run({ PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true" });
+
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.equal(allowed.stdout.trim(), "loaded");
 });
