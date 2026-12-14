@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ScenarioSequence = exports.ProcessingLedger = exports.realWait = exports.MAX_LEDGER_MAX_IDENTITIES = exports.DEFAULT_LEDGER_MAX_IDENTITIES = exports.MAX_SCENARIO_SEQUENCE_LENGTH = exports.MAX_SIMULATED_HANG_MS = exports.MAX_SIMULATED_LATENCY_MS = exports.DEFAULT_SIMULATED_HANG_MS = exports.DEFAULT_SIMULATED_LATENCY_MS = exports.REFUND_PROVIDER_SCENARIOS = exports.PAYMENT_PROVIDER_SCENARIOS = void 0;
+exports.simulatorAllowedInProduction = simulatorAllowedInProduction;
 exports.simulatorLedgerLimit = simulatorLedgerLimit;
 exports.providerScenarioConfig = providerScenarioConfig;
 const customErrors_1 = require("../utils/customErrors");
@@ -171,6 +172,20 @@ function parseBoundedInteger(name, raw, fallback, min, max) {
     }
     return value;
 }
+/**
+ * PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true" lets the simulator run with
+ * NODE_ENV=production; unset or "false" refuses it. Anything else is an error.
+ */
+function simulatorAllowedInProduction(env = process.env) {
+    const raw = env.PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION;
+    if (raw === undefined || raw.trim() === "" || raw.trim() === "false") {
+        return false;
+    }
+    if (raw.trim() === "true") {
+        return true;
+    }
+    throw new customErrors_1.ValidationError("PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION must be true or false");
+}
 /** Identities each simulated ledger remembers; PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES. */
 function simulatorLedgerLimit(env = process.env) {
     return parseBoundedInteger("PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES", env.PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES, exports.DEFAULT_LEDGER_MAX_IDENTITIES, 1, exports.MAX_LEDGER_MAX_IDENTITIES);
@@ -184,8 +199,16 @@ function providerScenarioConfig(env = process.env) {
         hangMs: parseBoundedInteger("PROVIDER_SIMULATED_HANG_MS", env.PROVIDER_SIMULATED_HANG_MS, exports.DEFAULT_SIMULATED_HANG_MS, 1, exports.MAX_SIMULATED_HANG_MS),
     };
     const faulty = [...config.payment, ...config.refund].some((scenario) => scenario !== "success");
+    const allowedInProduction = simulatorAllowedInProduction(env);
     if (env.NODE_ENV === "production" && faulty) {
         throw new customErrors_1.ValidationError("Simulated provider scenarios other than success are not allowed when NODE_ENV=production");
+    }
+    // A simulator approves payments without charging anyone: production needs
+    // an explicit opt-in until a real provider is plugged in (phase 11).
+    if (env.NODE_ENV === "production" && !allowedInProduction) {
+        throw new customErrors_1.ValidationError("The simulated payment and refund providers are not allowed when NODE_ENV=production. " +
+            "Configure a real provider, or set PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION=true " +
+            "only for load tests and local production builds; never in a real deploy.");
     }
     return config;
 }

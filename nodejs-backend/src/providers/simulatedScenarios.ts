@@ -273,6 +273,28 @@ function parseBoundedInteger(
   return value;
 }
 
+/**
+ * PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true" lets the simulator run with
+ * NODE_ENV=production; unset or "false" refuses it. Anything else is an error.
+ */
+export function simulatorAllowedInProduction(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = env.PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION;
+
+  if (raw === undefined || raw.trim() === "" || raw.trim() === "false") {
+    return false;
+  }
+
+  if (raw.trim() === "true") {
+    return true;
+  }
+
+  throw new ValidationError(
+    "PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION must be true or false",
+  );
+}
+
 /** Identities each simulated ledger remembers; PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES. */
 export function simulatorLedgerLimit(
   env: NodeJS.ProcessEnv = process.env,
@@ -320,10 +342,21 @@ export function providerScenarioConfig(
   const faulty = [...config.payment, ...config.refund].some(
     (scenario) => scenario !== "success",
   );
+  const allowedInProduction = simulatorAllowedInProduction(env);
 
   if (env.NODE_ENV === "production" && faulty) {
     throw new ValidationError(
       "Simulated provider scenarios other than success are not allowed when NODE_ENV=production",
+    );
+  }
+
+  // A simulator approves payments without charging anyone: production needs
+  // an explicit opt-in until a real provider is plugged in (phase 11).
+  if (env.NODE_ENV === "production" && !allowedInProduction) {
+    throw new ValidationError(
+      "The simulated payment and refund providers are not allowed when NODE_ENV=production. " +
+        "Configure a real provider, or set PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION=true " +
+        "only for load tests and local production builds; never in a real deploy.",
     );
   }
 
