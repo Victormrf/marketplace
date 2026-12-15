@@ -1,0 +1,26 @@
+name: marketplace-api-lb
+
+# Local load balancer in front of the API instances started on the host by
+# nodejs-backend/scripts/api-instances.js (ports 8061-8063). Step 10.2.
+services:
+  nginx:
+    image: nginx:1.27.3-alpine
+    ports: ["127.0.0.1:8060:8080"]
+    volumes:
+      - ./infra/nginx/api-lb.conf:/etc/nginx/nginx.conf:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 64m
+    cpus: 0.5
+    restart: "no"
+    stop_grace_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "nginx", "-t", "-q"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
