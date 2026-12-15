@@ -56,6 +56,12 @@ export const RECONCILIATION_RESULTS = [
   "stale_manual_review",
 ] as const;
 
+export const RATE_LIMIT_ROUTES = ["login", "checkout", "payment_attempt"] as const;
+export const RATE_LIMIT_OUTCOMES = ["allowed", "blocked", "error"] as const;
+
+export type RateLimitRoute = (typeof RATE_LIMIT_ROUTES)[number];
+export type RateLimitOutcome = (typeof RATE_LIMIT_OUTCOMES)[number];
+
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
 export type ReconciliationResult = (typeof RECONCILIATION_RESULTS)[number];
 export type ProviderAttemptResult = (typeof PROVIDER_ATTEMPT_RESULTS)[number];
@@ -219,6 +225,12 @@ export function createMetrics(enabled = false, processMetrics = true) {
     labelNames: ["kind"] as const,
     registers,
   });
+  const rateLimitDecisions = new Counter({
+    name: "marketplace_rate_limit_requests_total",
+    help: "Rate limit decisions by route: allowed, blocked (429) or error (Redis failed and the request passed).",
+    labelNames: ["route", "outcome"] as const,
+    registers,
+  });
   const cacheSingleflightShared = new Counter({
     name: "marketplace_cache_singleflight_shared_total",
     help: "Cache misses that reused an in-flight database load in this process.",
@@ -362,6 +374,14 @@ export function createMetrics(enabled = false, processMetrics = true) {
         RECONCILIATION_RESULTS.includes(result)
       ) {
         update(() => reconciliationRecords.inc({ kind, result }));
+      }
+    },
+    rateLimit(route: RateLimitRoute, outcome: RateLimitOutcome) {
+      if (
+        RATE_LIMIT_ROUTES.includes(route) &&
+        RATE_LIMIT_OUTCOMES.includes(outcome)
+      ) {
+        update(() => rateLimitDecisions.inc({ route, outcome }));
       }
     },
     reconciliationStale(kind: ProviderName) {

@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.logger = void 0;
 exports.createLogger = createLogger;
+const node_net_1 = require("node:net");
 const api_1 = require("@opentelemetry/api");
 const requestContext_1 = require("./requestContext");
 const checkout_1 = require("../types/checkout");
@@ -28,7 +29,11 @@ const logCodes = [
     "CACHE_UNAVAILABLE",
     "CACHE_TIMEOUT",
     "CACHE_INVALID_VALUE",
+    "RATE_LIMIT_UNAVAILABLE",
+    "RATE_LIMIT_TIMEOUT",
 ];
+/** Same rule as INSTANCE_ID in src/server.ts. */
+const INSTANCE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const levels = { debug: 10, info: 20, warn: 30, error: 40 };
 const events = [
     "http.completed",
@@ -61,6 +66,7 @@ const events = [
     "reconciliation.run.completed",
     "reconciliation.record.stale",
     "database.pool.configured",
+    "rate_limit.store.failed",
 ];
 function safeContext(input) {
     var _a;
@@ -114,6 +120,13 @@ function safeContext(input) {
     }
     if (typeof input.dryRun === "boolean") {
         result.dryRun = input.dryRun;
+    }
+    if (typeof input.clientIp === "string" && (0, node_net_1.isIP)(input.clientIp) !== 0) {
+        result.clientIp = input.clientIp;
+    }
+    if (typeof input.instanceId === "string" &&
+        INSTANCE_ID_PATTERN.test(input.instanceId)) {
+        result.instanceId = input.instanceId;
     }
     for (const field of ["connectionLimitSource", "poolTimeoutSource"]) {
         const value = input[field];
