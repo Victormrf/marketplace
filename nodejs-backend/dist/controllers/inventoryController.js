@@ -15,6 +15,7 @@ const authMiddleware_1 = require("../middlewares/authMiddleware");
 const productRead_1 = require("../types/productRead");
 const inventoryService_1 = require("../services/inventoryService");
 const customErrors_1 = require("../utils/customErrors");
+const databaseErrorResponse_1 = require("./databaseErrorResponse");
 exports.inventoryRoutes = (0, express_1.Router)();
 const service = new inventoryService_1.InventoryService();
 function pagination(query) {
@@ -35,6 +36,8 @@ function sendError(error, res) {
         return res.status(404).json({ error: error.message });
     if (error instanceof customErrors_1.ConflictError)
         return res.status(409).json({ error: error.message });
+    if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+        return res;
     return res.status(500).json({ message: "Internal Server Error" });
 }
 exports.inventoryRoutes.use(authMiddleware_1.authMiddleware);

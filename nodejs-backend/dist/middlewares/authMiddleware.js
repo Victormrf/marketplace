@@ -17,6 +17,7 @@ const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const client_1 = require("@prisma/client");
 const userRepository_1 = require("../repositories/userRepository");
 const jwt_1 = require("../utils/jwt");
+const databaseErrorResponse_1 = require("../controllers/databaseErrorResponse");
 function authMiddleware(req, res, next) {
     return __awaiter(this, void 0, void 0, function* () {
         var _a;
@@ -37,7 +38,10 @@ function authMiddleware(req, res, next) {
             req.user = { id: user.id, email: user.email, role: user.role };
             next();
         }
-        catch (_b) {
+        catch (error) {
+            // An exhausted pool is not a bad credential: answer 503 so the client retries.
+            if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+                return;
             res.status(401).json({ message: "Invalid credentials" });
         }
     });

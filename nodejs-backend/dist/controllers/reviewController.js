@@ -14,6 +14,7 @@ const express_1 = require("express");
 const authMiddleware_1 = require("../middlewares/authMiddleware");
 const reviewService_1 = require("../services/reviewService");
 const customErrors_1 = require("../utils/customErrors");
+const databaseErrorResponse_1 = require("./databaseErrorResponse");
 exports.reviewRoutes = (0, express_1.Router)();
 const reviewService = new reviewService_1.ReviewService();
 function parseBody(body) {
@@ -87,6 +88,8 @@ function handleError(error, res) {
         res.status(409).json({ error: error.message });
         return;
     }
+    if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+        return;
     res.status(500).json({ error: "Internal Server Error" });
 }
 exports.reviewRoutes.post("/products/:productId/reviews", authMiddleware_1.authMiddleware, (req, res) => __awaiter(void 0, void 0, void 0, function* () {

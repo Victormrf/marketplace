@@ -8,6 +8,7 @@ import {
   ValidationError,
 } from "../utils/customErrors";
 
+import { respondPoolExhausted } from "./databaseErrorResponse";
 const dashboardService = new DashboardService();
 export const dashboardRoutes = Router();
 
@@ -90,6 +91,7 @@ function handleError(error: unknown, res: Response): void {
     res.status(403).json({ error: error.message });
     return;
   }
+  if (respondPoolExhausted(error, res)) return;
   res.status(500).json({ error: "Internal Server Error" });
 }
 

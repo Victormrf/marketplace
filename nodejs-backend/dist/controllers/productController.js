@@ -21,6 +21,7 @@ const uploadProductImage_1 = __importDefault(require("../middlewares/uploadProdu
 const productService_1 = require("../services/productService");
 const productRead_1 = require("../types/productRead");
 const customErrors_1 = require("../utils/customErrors");
+const databaseErrorResponse_1 = require("./databaseErrorResponse");
 exports.productRoutes = (0, express_1.Router)();
 const productService = new productService_1.ProductService();
 function readPagination(query) {
@@ -89,6 +90,8 @@ function sendProductError(error, res) {
         res.status(409).json({ error: error.message });
         return;
     }
+    if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+        return;
     res.status(500).json({ message: "Internal Server Error" });
 }
 function inputWithUploadedImage(req) {

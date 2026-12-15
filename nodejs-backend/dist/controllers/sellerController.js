@@ -19,6 +19,7 @@ const roleMiddleware_1 = require("../middlewares/roleMiddleware");
 const uploadSellerLogo_1 = __importDefault(require("../middlewares/uploadSellerLogo"));
 const sellerService_1 = require("../services/sellerService");
 const customErrors_1 = require("../utils/customErrors");
+const databaseErrorResponse_1 = require("./databaseErrorResponse");
 exports.sellerRoutes = (0, express_1.Router)();
 function sendError(error, res) {
     if (error instanceof customErrors_1.ValidationError)
@@ -29,6 +30,8 @@ function sendError(error, res) {
         return res.status(404).json({ error: error.message });
     if (error instanceof customErrors_1.ExistingProfileError || error instanceof customErrors_1.ConflictError)
         return res.status(409).json({ error: error.message });
+    if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+        return res;
     return res.status(500).json({ message: "Internal Server Error" });
 }
 exports.sellerRoutes.post("/", authMiddleware_1.authMiddleware, uploadSellerLogo_1.default.single("logo"), (req, res) => __awaiter(void 0, void 0, void 0, function* () {

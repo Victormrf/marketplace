@@ -14,6 +14,7 @@ const express_1 = require("express");
 const authMiddleware_1 = require("../middlewares/authMiddleware");
 const cartService_1 = require("../services/cartService");
 const customErrors_1 = require("../utils/customErrors");
+const databaseErrorResponse_1 = require("./databaseErrorResponse");
 exports.cartRoutes = (0, express_1.Router)();
 exports.cartRoutes.use(authMiddleware_1.authMiddleware);
 function sendError(error, res) {
@@ -25,6 +26,8 @@ function sendError(error, res) {
         return res.status(404).json({ error: error.message });
     if (error instanceof customErrors_1.ConflictError)
         return res.status(409).json({ error: error.message });
+    if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+        return res;
     return res.status(500).json({ message: "Internal Server Error" });
 }
 function userId(req) {

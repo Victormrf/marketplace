@@ -14,6 +14,7 @@ import {
   ValidationError,
 } from "../utils/customErrors";
 
+import { respondPoolExhausted } from "./databaseErrorResponse";
 export const refundRoutes = Router();
 const service = new RefundService();
 function pagination(q: Record<string, unknown>) {
@@ -70,6 +71,7 @@ function handle(
     return res.status(409).json({ error: error.message });
   const provider = refundProviderErrorResponse(error);
   if (provider) return sendProviderErrorResponse(res, provider);
+  if (respondPoolExhausted(error, res)) return res;
   return res.status(500).json({ error: "Internal Server Error" });
 }
 refundRoutes.post(

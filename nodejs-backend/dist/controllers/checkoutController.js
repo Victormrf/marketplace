@@ -17,6 +17,7 @@ const checkoutService_1 = require("../services/checkoutService");
 const customErrors_1 = require("../utils/customErrors");
 const logger_1 = require("../utils/logger");
 const metrics_1 = require("../observability/metrics");
+const databaseErrorResponse_1 = require("./databaseErrorResponse");
 function failureCode(error) {
     const code = error instanceof client_1.Prisma.PrismaClientKnownRequestError
         ? error.code
@@ -66,6 +67,8 @@ exports.checkoutRoutes.post("/", (req, res) => __awaiter(void 0, void 0, void 0,
         const code = failureCode(error);
         logger_1.logger.error("checkout.failed", { code });
         metrics_1.metrics.checkoutFailed(code);
+        if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+            return;
         res.status(500).json({ message: "Internal Server Error" });
     }
 }));

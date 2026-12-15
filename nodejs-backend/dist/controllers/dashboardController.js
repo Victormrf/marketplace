@@ -15,6 +15,7 @@ const express_1 = require("express");
 const authMiddleware_1 = require("../middlewares/authMiddleware");
 const dashboardService_1 = require("../services/dashboardService");
 const customErrors_1 = require("../utils/customErrors");
+const databaseErrorResponse_1 = require("./databaseErrorResponse");
 const dashboardService = new dashboardService_1.DashboardService();
 exports.dashboardRoutes = (0, express_1.Router)();
 function dateOnly(value, field) {
@@ -85,6 +86,8 @@ function handleError(error, res) {
         res.status(403).json({ error: error.message });
         return;
     }
+    if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+        return;
     res.status(500).json({ error: "Internal Server Error" });
 }
 exports.dashboardRoutes.get("/seller/summary", authMiddleware_1.authMiddleware, (req, res) => __awaiter(void 0, void 0, void 0, function* () {
