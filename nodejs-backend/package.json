@@ -62,6 +62,8 @@
     "test:tracing": "node --test tests/tracing-health.test.js",
     "test:database-pool": "node --test tests/database-pool.test.js",
     "test:database-pool:integration": "node --test --test-concurrency=1 tests/database-pool.integration.test.js",
+    "test:rate-limit": "node --test tests/rate-limit.test.js",
+    "test:api-load-balancer": "node --test --test-concurrency=1 tests/api-load-balancer.integration.test.js",
     "test:delivery-progression": "node --test tests/delivery-progression.test.js",
     "job:deliveries:publish": "node dist/jobs/deliveryQueuePublisher.js",
     "worker:deliveries": "node dist/jobs/deliveryQueueWorker.js",
