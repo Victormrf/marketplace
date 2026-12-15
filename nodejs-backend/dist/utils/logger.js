@@ -60,6 +60,7 @@ const events = [
     "reconciliation.run.started",
     "reconciliation.run.completed",
     "reconciliation.record.stale",
+    "database.pool.configured",
 ];
 function safeContext(input) {
     var _a;
@@ -114,7 +115,18 @@ function safeContext(input) {
     if (typeof input.dryRun === "boolean") {
         result.dryRun = input.dryRun;
     }
-    for (const field of ["attempt", "count"]) {
+    for (const field of ["connectionLimitSource", "poolTimeoutSource"]) {
+        const value = input[field];
+        if (value === "url" || value === "env" || value === "default") {
+            result[field] = value;
+        }
+    }
+    for (const field of [
+        "attempt",
+        "count",
+        "connectionLimit",
+        "poolTimeoutS",
+    ]) {
         if (Number.isSafeInteger(input[field]) && input[field] >= 0) {
             result[field] = input[field];
         }

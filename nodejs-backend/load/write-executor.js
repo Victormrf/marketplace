@@ -177,6 +177,7 @@ async function startApi(db) {
         ...process.env,
         ...target.apiEnvironment(db),
         NODE_ENV: "production",
+        PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true",
         JWT_SECRET: randomBytes(48).toString("hex"),
         CLOUDINARY_CLOUD_NAME: "load-disabled",
         CLOUDINARY_API_KEY: "load-disabled",

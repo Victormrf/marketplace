@@ -60,6 +60,7 @@ const events = [
   "reconciliation.run.started",
   "reconciliation.run.completed",
   "reconciliation.record.stale",
+  "database.pool.configured",
 ] as const;
 type LogEvent = (typeof events)[number];
 
@@ -78,6 +79,10 @@ type LogContext = {
   provider?: "payment" | "refund";
   recordId?: string;
   dryRun?: boolean;
+  connectionLimit?: number;
+  poolTimeoutS?: number;
+  connectionLimitSource?: "url" | "env" | "default";
+  poolTimeoutSource?: "url" | "env" | "default";
 };
 
 type LogRecord = {
@@ -155,7 +160,19 @@ function safeContext(input: LogContext): LogContext {
   if (typeof input.dryRun === "boolean") {
     result.dryRun = input.dryRun;
   }
-  for (const field of ["attempt", "count"] as const) {
+  for (const field of ["connectionLimitSource", "poolTimeoutSource"] as const) {
+    const value = input[field];
+
+    if (value === "url" || value === "env" || value === "default") {
+      result[field] = value;
+    }
+  }
+  for (const field of [
+    "attempt",
+    "count",
+    "connectionLimit",
+    "poolTimeoutS",
+  ] as const) {
     if (Number.isSafeInteger(input[field]) && input[field]! >= 0) {
       result[field] = input[field];
     }

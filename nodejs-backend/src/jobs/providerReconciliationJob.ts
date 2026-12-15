@@ -1,4 +1,4 @@
-import prisma from "../config/db";
+import prisma, { logDatabasePool } from "../config/db";
 import {
   RECONCILIATION_KINDS,
   runProviderReconciliation,
@@ -93,6 +93,7 @@ async function main(): Promise<number> {
   let exitCode = 0;
 
   try {
+    logDatabasePool();
     const summary = await runReconciliationJob();
 
     await new Promise<void>((resolve) => {

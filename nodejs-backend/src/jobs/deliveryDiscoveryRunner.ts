@@ -1,4 +1,4 @@
-import prisma from "../config/db";
+import prisma, { logDatabasePool } from "../config/db";
 import {
   closeDeliveryWorker,
   createDeliveryQueue,
@@ -100,6 +100,7 @@ async function main() {
     } else {
       progression = createDeliveryQueue(config);
       await queueDeadline(progression.waitUntilReady(), 5000);
+      logDatabasePool();
       worker = await createDiscoveryWorker(config, queue, progression);
       await queueDeadline(worker.waitUntilReady(), 5000);
       await worker.run();

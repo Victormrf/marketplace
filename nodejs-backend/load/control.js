@@ -153,6 +153,7 @@ function serve() {
     ...process.env,
     PORT: "8051",
     NODE_ENV: "production",
+    PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true",
     DATABASE_URL: `${assertTarget(process.env.SCALE_DATABASE_URL || DEFAULT_URL)}?connection_limit=5&pool_timeout=10`,
     JWT_SECRET: randomBytes(48).toString("hex"),
     CLOUDINARY_CLOUD_NAME: "scale-disabled",
