@@ -1,4 +1,4 @@
-# Escala horizontal — estado, conexões e load balancer (etapas 10.1 e 10.2)
+# Escala horizontal — estado, conexões, load balancer e falhas (etapas 10.1 a 10.3)
 
 Preparação para rodar várias instâncias da API e dos workers (fase 10). Esta
 etapa não sobe várias instâncias: a análise foi feita pelo código e por testes
@@ -184,9 +184,9 @@ cliente ──► nginx 127.0.0.1:8060 ──least_conn──► api-1 127.0.0.1
   sobe de 1 a 3 processos a partir de `dist/`, nas portas 8061 a 8063, com o
   mesmo ambiente. Só `PORT` e `INSTANCE_ID` (`api-1`, `api-2`, `api-3`) mudam. Se
   `JWT_SECRET` faltar, o script gera um segredo e o passa a todas. Ctrl+C,
-  SIGTERM ou a mensagem IPC `{type: "stop"}` encerram todas. Se uma instância
-  morrer, o script encerra o grupo; reinício e encerramento gracioso ficam para
-  a 10.3.
+  SIGTERM ou a mensagem IPC `{type: "stop"}` encerram todas. Desde a 10.3, uma
+  instância que morre não derruba as outras, e cada uma pode ser parada, morta
+  ou religada sozinha (ver [Falhas, reinícios e encerramento](#falhas-reinícios-e-encerramento-103)).
 - **`X-Instance-Id`:** com `INSTANCE_ID` definido, toda resposta traz o nome da
   instância. Nenhum outro detalhe interno é exposto.
 
@@ -214,6 +214,103 @@ escolheria o próprio IP; por isso as instâncias escutam só em `127.0.0.1`.
 
 O evento `http.completed` registra o `clientIp` (validado com `net.isIP`), e o
 rate limiting de login usa o mesmo `req.ip`.
+
+### Resolução só por IPv4 (10.3)
+
+No Docker Desktop, `host.docker.internal` tem um endereço IPv4 e um IPv6 no
+`/etc/hosts` do contêiner. Resolvendo o nome na carga da configuração, o Nginx
+criava **dois servidores por instância**, e os do IPv6 falham com
+`Network unreachable`. Quando as duas tentativas (`proxy_next_upstream_tries 2`)
+caíam no IPv6, o cliente recebia 502. Essa era a causa do teste intermitente da
+10.2.
+
+A configuração agora pergunta ao DNS do Docker (`resolver 127.0.0.11 ipv6=off`)
+e usa `resolve` em cada `server`, com `zone` no upstream (recurso do Nginx OSS
+desde a 1.27.3). Fica um servidor IPv4 por instância. O algoritmo, `max_fails`,
+`fail_timeout` e `keepalive` não mudaram.
+
+| `test:api-load-balancer`, 10 execuções seguidas | Falhas | 502/504 no Nginx |
+| --- | --- | --- |
+| Antes (servidores IPv4 + IPv6) | 3 de 10 | 502 por `Network unreachable` |
+| Depois, 1ª série | 1 de 10 | um 504 por timeout de conexão (2 s) numa rajada de 24 requisições |
+| Depois, 2ª série | 0 de 10 | nenhum erro no log do Nginx |
+
+## Falhas, reinícios e encerramento (10.3)
+
+### Desligamento gracioso da API (G2)
+
+Ao receber o pedido de parada, a API:
+
+1. passa o readiness para **503** `{"status": "draining"}`, sem consultar o
+   banco;
+2. fecha o listener (conexões novas são recusadas) e responde as requisições em
+   andamento com `Connection: close`, para o Nginx não reaproveitar a conexão;
+3. espera as requisições em andamento por até `SHUTDOWN_TIMEOUT_MS` (padrão
+   15 000, de 1 000 a 120 000, acima do pior caso de 9,6 s), fechando conexões
+   keep-alive assim que ficam ociosas;
+4. fecha o coletor do PostgreSQL, o tracing, o cache, o rate limiting e o
+   Prisma, e sai com código **0**.
+
+Se o prazo estourar, registra `server.shutdown.timeout` (`SHUTDOWN_TIMEOUT`,
+com o número de requisições abandonadas), fecha as conexões restantes, dá 1 s
+para os recursos e sai com código **3**. Os eventos são `server.stopping`,
+`server.stopped` (com a duração) e `server.shutdown.timeout`.
+
+### Como parar no Windows e no Linux (G3)
+
+- **Parada graciosa:** pela mensagem IPC `{type: "stop"}`, que o
+  `api-instances.js` envia a cada instância. No Linux, `SIGTERM` e `SIGINT`
+  seguem o mesmo caminho. No Windows, um sinal enviado por outro processo
+  encerra a instância **sem** passar pelo handler, por isso o caminho gracioso
+  local é o IPC (ou Ctrl+C no console da própria API).
+- **Queda abrupta:** matar o processo (`SIGKILL`, ou qualquer sinal no Windows).
+
+Controle de uma instância pelo supervisor, por IPC ou por uma linha no stdin
+quando rodado no terminal:
+
+| Ação | IPC | stdin |
+| --- | --- | --- |
+| Parada graciosa | `{type: "stop-instance", index, mode: "graceful"}` | `stop <index>` |
+| Queda abrupta | `{type: "stop-instance", index, mode: "kill"}` | `kill <index>` |
+| Religar | `{type: "start-instance", index}` | `start <index>` |
+| Parar todas | `{type: "stop"}` | `quit` |
+
+O `index` começa em 0 (`api-1`, porta 8061). As respostas IPC são
+`instance-ready`, `instance-stopped`, `instance-exited` (queda não pedida) e
+`instance-error`.
+
+### Workers de deliveries (G5)
+
+A lógica não mudou. O `closeDeliveryWorker` já espera o job em andamento por até
+15 s antes de fechar, e os comandos da fase 7 (`worker:deliveries` e
+`worker:deliveries:discovery`) usam esse caminho em `SIGINT`/`SIGTERM`. Como no
+caso da API, no Windows só o Ctrl+C no console do worker chega ao handler. Um
+worker morto no meio de um job deixa o job `active` até o lock do BullMQ
+(30 s) expirar; a verificação de jobs parados de outro worker o devolve à fila
+(`maxStalledCount` 1).
+
+### Gerador de tráfego controlado (G1 e G6)
+
+`node scripts/controlled-traffic.js --config <arquivo.json>`. Aceita só
+`http://127.0.0.1` ou `localhost` nas portas 8060 a 8069, no máximo **20
+requisições por segundo** e **60 s**. A mistura padrão é catálogo 2, carrinho 2
+e checkout 1. Cada checkout adiciona um item ao carrinho e cria o pedido com uma
+`Idempotency-Key`. Um checkout que recebe 502 ou perde a conexão é repetido com a
+**mesma** chave, até 3 vezes. Cada resposta é registrada com status, instância
+(`X-Instance-Id`) e duração.
+
+### Resultados medidos (3 instâncias, 15 req/s)
+
+| Cenário | Resultado |
+| --- | --- |
+| Parada graciosa | O checkout em andamento terminou com 201 na instância que parava (1,27 s de drenagem, código 0). Nenhum 5xx e nenhuma conexão perdida em 280 requisições; nenhuma requisição chegou à instância depois da parada |
+| Queda abrupta | Só a requisição em andamento perdeu a conexão. Repetida pelo Nginx com a mesma chave: 201 e um único pedido. Nenhum 502 começou depois da queda em 280 requisições |
+| Reinício | Processo pronto em 0,7 s; de volta à rotação em 6,9 s, limitado pelo `fail_timeout` de 10 s. Nenhum 5xx em 400 requisições |
+| Prazo de desligamento | Com `SHUTDOWN_TIMEOUT_MS=2000` e uma requisição presa, o processo saiu em 3,0 s com código 3 |
+| Workers concorrentes | 3 de progressão e 2 de descoberta, 3 execuções de descoberta e jobs duplicados: 8 deliveries avançaram uma vez cada (16 jobs, nenhum falhou) |
+| Worker morto no meio do job | Job reprocessado 60 s depois da queda (`stalledCounter` 1), um único avanço |
+| Worker parado com cuidado | O fechamento esperou o job em andamento e devolveu sucesso |
+| Integridade | 240 chaves de checkout, 240 pedidos no banco, 240 confirmados ao cliente; reservas e histórico conferem |
 
 ## Rate limiting compartilhado (10.2, F3 e F4)
 
@@ -324,3 +421,24 @@ npm run test:api-load-balancer
   cache e o Nginx já de pé. O teste sobe e encerra as instâncias, e para o Redis
   do cache por alguns segundos para checar o fail open. Não fica no
   `run-all-tests`, porque depende do Nginx.
+
+### Testes da 10.3
+
+```powershell
+npm run test:instance-shutdown
+```
+
+```powershell
+npm run test:instance-failures
+```
+
+- `test:instance-shutdown`: 7 testes unitários. Cobrem `SHUTDOWN_TIMEOUT_MS`, o
+  readiness 503 durante o encerramento, a drenagem que espera uma requisição e
+  recusa conexões novas, a drenagem que desiste no prazo, e a validação, o ciclo
+  de operações e o resumo do gerador de tráfego.
+- `test:instance-failures`: 8 cenários com 3 instâncias atrás do Nginx, contra
+  `marketplace_dev` e o Redis da fila (6381, db 15). Exige o PostgreSQL de dev, o
+  Redis da fila e o Nginx de pé; leva cerca de 3 minutos (o worker morto espera o
+  lock de 30 s do BullMQ). Recusa rodar a descoberta se houver deliveries abertas
+  fora das fixtures, porque a descoberta lê o banco inteiro. Não fica no
+  `run-all-tests`.
