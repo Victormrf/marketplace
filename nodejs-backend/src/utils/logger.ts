@@ -28,6 +28,7 @@ const logCodes = [
   "CACHE_INVALID_VALUE",
   "RATE_LIMIT_UNAVAILABLE",
   "RATE_LIMIT_TIMEOUT",
+  "SHUTDOWN_TIMEOUT",
 ] as const;
 export type LogCode = (typeof logCodes)[number];
 
@@ -44,6 +45,8 @@ const events = [
   "checkout.failed",
   "server.started",
   "server.stopped",
+  "server.stopping",
+  "server.shutdown.timeout",
   "delivery.job.published",
   "delivery.publication.completed",
   "delivery.job.completed",

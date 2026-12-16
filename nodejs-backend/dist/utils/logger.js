@@ -31,6 +31,7 @@ const logCodes = [
     "CACHE_INVALID_VALUE",
     "RATE_LIMIT_UNAVAILABLE",
     "RATE_LIMIT_TIMEOUT",
+    "SHUTDOWN_TIMEOUT",
 ];
 /** Same rule as INSTANCE_ID in src/server.ts. */
 const INSTANCE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -43,6 +44,8 @@ const events = [
     "checkout.failed",
     "server.started",
     "server.stopped",
+    "server.stopping",
+    "server.shutdown.timeout",
     "delivery.job.published",
     "delivery.publication.completed",
     "delivery.job.completed",
