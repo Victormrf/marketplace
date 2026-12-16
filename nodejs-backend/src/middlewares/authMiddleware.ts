@@ -3,6 +3,7 @@ import jwt, { JwtPayload } from "jsonwebtoken";
 import { UserRole } from "@prisma/client";
 import { userRepository } from "../repositories/userRepository";
 import { requireJwtSecret } from "../utils/jwt";
+import { respondPoolExhausted } from "../controllers/databaseErrorResponse";
 
 export async function authMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.header("Authorization");
@@ -19,7 +20,9 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
     if (!user || !user.isActive || !Object.values(UserRole).includes(user.role)) throw new Error("Inactive identity");
     req.user = { id: user.id, email: user.email, role: user.role };
     next();
-  } catch {
+  } catch (error) {
+    // An exhausted pool is not a bad credential: answer 503 so the client retries.
+    if (respondPoolExhausted(error, res)) return;
     res.status(401).json({ message: "Invalid credentials" });
   }
 }

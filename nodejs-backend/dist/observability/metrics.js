@@ -9,7 +9,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.metrics = exports.RECONCILIATION_RESULTS = exports.PROVIDER_CIRCUIT_STATES = exports.PROVIDER_ATTEMPT_RESULTS = exports.PROVIDER_NAMES = exports.CACHE_INVALIDATION_REASONS = exports.CACHE_OPERATION_OUTCOMES = exports.CACHE_OPERATIONS = exports.CACHE_REQUEST_RESULTS = exports.CACHE_NAMES = void 0;
+exports.metrics = exports.RATE_LIMIT_OUTCOMES = exports.RATE_LIMIT_ROUTES = exports.RECONCILIATION_RESULTS = exports.PROVIDER_CIRCUIT_STATES = exports.PROVIDER_ATTEMPT_RESULTS = exports.PROVIDER_NAMES = exports.CACHE_INVALIDATION_REASONS = exports.CACHE_OPERATION_OUTCOMES = exports.CACHE_OPERATIONS = exports.CACHE_REQUEST_RESULTS = exports.CACHE_NAMES = void 0;
 exports.createMetrics = createMetrics;
 exports.isMetricsScrape = isMetricsScrape;
 exports.metricsHandler = metricsHandler;
@@ -41,6 +41,8 @@ exports.RECONCILIATION_RESULTS = [
     "error",
     "stale_manual_review",
 ];
+exports.RATE_LIMIT_ROUTES = ["login", "checkout", "payment_attempt"];
+exports.RATE_LIMIT_OUTCOMES = ["allowed", "blocked", "error"];
 // Instrumentation is best effort and never changes a business response.
 function safely(operation) {
     try {
@@ -198,6 +200,12 @@ function createMetrics(enabled = false, processMetrics = true) {
         labelNames: ["kind"],
         registers,
     });
+    const rateLimitDecisions = new prom_client_1.Counter({
+        name: "marketplace_rate_limit_requests_total",
+        help: "Rate limit decisions by route: allowed, blocked (429) or error (Redis failed and the request passed).",
+        labelNames: ["route", "outcome"],
+        registers,
+    });
     const cacheSingleflightShared = new prom_client_1.Counter({
         name: "marketplace_cache_singleflight_shared_total",
         help: "Cache misses that reused an in-flight database load in this process.",
@@ -312,6 +320,12 @@ function createMetrics(enabled = false, processMetrics = true) {
             if (exports.PROVIDER_NAMES.includes(kind) &&
                 exports.RECONCILIATION_RESULTS.includes(result)) {
                 update(() => reconciliationRecords.inc({ kind, result }));
+            }
+        },
+        rateLimit(route, outcome) {
+            if (exports.RATE_LIMIT_ROUTES.includes(route) &&
+                exports.RATE_LIMIT_OUTCOMES.includes(outcome)) {
+                update(() => rateLimitDecisions.inc({ route, outcome }));
             }
         },
         reconciliationStale(kind) {

@@ -12,6 +12,7 @@ import { logger } from "../utils/logger";
 import type { CheckoutFailureCode } from "../types/checkout";
 import { metrics } from "../observability/metrics";
 
+import { respondPoolExhausted } from "./databaseErrorResponse";
 function failureCode(error: unknown): CheckoutFailureCode {
   const code =
     error instanceof Prisma.PrismaClientKnownRequestError
@@ -66,6 +67,7 @@ checkoutRoutes.post("/", async (req: Request, res: Response) => {
     const code = failureCode(error);
     logger.error("checkout.failed", { code });
     metrics.checkoutFailed(code);
+    if (respondPoolExhausted(error, res)) return;
     res.status(500).json({ message: "Internal Server Error" });
   }
 });

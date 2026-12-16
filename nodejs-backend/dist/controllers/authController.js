@@ -14,6 +14,7 @@ const express_1 = require("express");
 const authService_1 = require("../services/authService");
 const customErrors_1 = require("../utils/customErrors");
 const jwt_1 = require("../utils/jwt");
+const databaseErrorResponse_1 = require("./databaseErrorResponse");
 exports.authRoutes = (0, express_1.Router)();
 const authService = new authService_1.AuthService();
 exports.authRoutes.post("/login", (req, res) => __awaiter(void 0, void 0, void 0, function* () {
@@ -28,6 +29,8 @@ exports.authRoutes.post("/login", (req, res) => __awaiter(void 0, void 0, void 0
             res.status(401).json({ message: "Invalid credentials" });
             return;
         }
+        if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+            return;
         res.status(500).json({ message: "Internal Server Error" });
     }
 }));

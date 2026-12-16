@@ -13,6 +13,7 @@ import {
   ValidationError,
 } from "../utils/customErrors";
 
+import { respondPoolExhausted } from "./databaseErrorResponse";
 export const deliveryRoutes = Router();
 const service = new DeliveryService();
 
@@ -36,6 +37,7 @@ function errorResponse(
     res.status(409).json({ error: error.message });
     return;
   }
+  if (respondPoolExhausted(error, res)) return;
   res.status(500).json({ error: "Internal Server Error" });
 }
 

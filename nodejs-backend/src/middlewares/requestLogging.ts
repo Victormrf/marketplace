@@ -118,6 +118,8 @@ export function requestLogging(
               durationMs: Math.round(seconds * 1000000) / 1000,
               outcome,
               code: resultCode(res.statusCode, outcome === "connection_closed"),
+              // Client address as Express resolves it (TRUST_PROXY_HOPS aware).
+              clientIp: req.ip,
             });
           }),
         );

@@ -15,6 +15,7 @@ const express_1 = require("express");
 const authMiddleware_1 = require("../middlewares/authMiddleware");
 const deliveryService_1 = require("../services/deliveryService");
 const customErrors_1 = require("../utils/customErrors");
+const databaseErrorResponse_1 = require("./databaseErrorResponse");
 exports.deliveryRoutes = (0, express_1.Router)();
 const service = new deliveryService_1.DeliveryService();
 function errorResponse(error, res) {
@@ -34,6 +35,8 @@ function errorResponse(error, res) {
         res.status(409).json({ error: error.message });
         return;
     }
+    if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+        return;
     res.status(500).json({ error: "Internal Server Error" });
 }
 function tracking(body, allowEmpty = false) {

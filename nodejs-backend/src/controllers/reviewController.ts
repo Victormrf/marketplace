@@ -14,6 +14,7 @@ import {
   ValidationError,
 } from "../utils/customErrors";
 
+import { respondPoolExhausted } from "./databaseErrorResponse";
 export const reviewRoutes = Router();
 const reviewService = new ReviewService();
 
@@ -93,6 +94,7 @@ function handleError(error: unknown, res: Response): void {
     res.status(409).json({ error: error.message });
     return;
   }
+  if (respondPoolExhausted(error, res)) return;
   res.status(500).json({ error: "Internal Server Error" });
 }
 

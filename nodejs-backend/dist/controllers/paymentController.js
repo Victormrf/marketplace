@@ -16,6 +16,7 @@ const authMiddleware_1 = require("../middlewares/authMiddleware");
 const providerErrorResponse_1 = require("./providerErrorResponse");
 const paymentService_1 = require("../services/paymentService");
 const customErrors_1 = require("../utils/customErrors");
+const databaseErrorResponse_1 = require("./databaseErrorResponse");
 exports.paymentRoutes = (0, express_1.Router)();
 const service = new paymentService_1.PaymentService();
 function paging(q) {
@@ -67,6 +68,8 @@ function handle(error, res) {
     const provider = (0, providerErrorResponse_1.paymentProviderErrorResponse)(error);
     if (provider)
         return (0, providerErrorResponse_1.sendProviderErrorResponse)(res, provider);
+    if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+        return res;
     return res.status(500).json({ error: "Internal Server Error" });
 }
 exports.paymentRoutes.post("/orders/:orderId/payment-attempts", authMiddleware_1.authMiddleware, (req, res) => __awaiter(void 0, void 0, void 0, function* () {

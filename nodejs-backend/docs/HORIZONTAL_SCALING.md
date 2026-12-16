@@ -1,4 +1,4 @@
-# Escala horizontal — estado em processo e conexões com o banco (etapa 10.1)
+# Escala horizontal — estado, conexões e load balancer (etapas 10.1 e 10.2)
 
 Preparação para rodar várias instâncias da API e dos workers (fase 10). Esta
 etapa não sobe várias instâncias: a análise foi feita pelo código e por testes
@@ -34,9 +34,10 @@ Categorias (decisão E1):
 
 Nenhum item ficou na categoria C. Os dois pontos que podem virar problema
 dependem de decisões futuras: a geração do cache, se ele for ligado com várias
-instâncias, e o rate limiting, que ainda não existe.
+instâncias. O rate limiting foi implementado na 10.2 (ver
+[Rate limiting compartilhado](#rate-limiting-compartilhado-102-f3-e-f4)).
 
-### Proposta de rate limiting (não implementada, E4)
+### Proposta de rate limiting (10.1, E4; implementada na 10.2)
 
 - **Contador compartilhado no Redis**, janela fixa por chave:
   `INCR mkt:rl:<rota>:<identidade>:<janela>` com `PEXPIRE` na primeira
@@ -80,12 +81,17 @@ padrão do Prisma: `num_cpus × 2 + 1`, ou 25 nesta máquina de 12 CPUs. Agora e
 ### Quando o pool se esgota
 
 1. A requisição espera até `pool_timeout` (10 s) por uma conexão livre.
-2. Se nenhuma vagar, o Prisma lança `P2024`. O checkout registra
-   `DATABASE_TIMEOUT` e responde 500; as demais rotas respondem 500. Os workers
-   tratam `P2024` como transitório e o job é repetido.
-3. O readiness usa `maxWait` de 1 s. Com o pool cheio, ele responde 503 antes das
-   requisições comuns falharem, e um load balancer com health check tira a
-   instância da rotação até o pool aliviar.
+2. Se nenhuma vagar, o Prisma lança `P2024`. Desde a 10.2 a API responde **503
+   com `Retry-After: 2`** e corpo `{"error": "Service temporarily unavailable"}`,
+   pelo helper `respondPoolExhausted` (`src/controllers/databaseErrorResponse.ts`).
+   Ele roda no tratamento de erro de cada controller, logo antes do 500
+   genérico, e no `authMiddleware`, que antes respondia 401 para qualquer erro.
+   O checkout continua registrando `DATABASE_TIMEOUT` no log e na métrica. Os
+   demais erros continuam 500. Os workers tratam `P2024` como transitório e o job
+   é repetido.
+3. O readiness usa `maxWait` de 1 s e responde 503 com o pool cheio. O Nginx da
+   10.2 só tem health check passivo (falha de conexão ou timeout) e não consulta
+   o readiness; um 503 da API não tira a instância da rotação.
 
 Com 10 conexões e requisições que duram dezenas de milissegundos, o pool só
 esgota com consultas lentas ou com o banco degradado. Nesse caso, aumentar o pool
@@ -150,6 +156,94 @@ Notas:
   um pooler (PgBouncer em modo transação) e não um `max_connections` maior. Isso é
   um container novo e exige decisão.
 
+## Load balancer local (10.2)
+
+```text
+cliente ──► nginx 127.0.0.1:8060 ──least_conn──► api-1 127.0.0.1:8061
+            (docker-compose.api-lb.yml)      ├─► api-2 127.0.0.1:8062
+                                             └─► api-3 127.0.0.1:8063
+```
+
+- **Nginx** (`nginx:1.27.3-alpine`) em `docker-compose.api-lb.yml`, publicado só
+  em `127.0.0.1:8060`. A configuração versionada fica em
+  `infra/nginx/api-lb.conf`. Ele alcança as instâncias pelo
+  `host.docker.internal`.
+- **Balanceamento:** `least_conn`, com health check passivo
+  (`max_fails=1 fail_timeout=10s`). Só uma falha de conexão passa para a próxima
+  instância (`proxy_next_upstream error`); uma requisição já enviada, inclusive um
+  POST, nunca é repetida.
+- **Timeouts (F7):** `proxy_connect_timeout 2s`, `proxy_send_timeout` e
+  `proxy_read_timeout` de 15 s, acima dos 9,6 s do pior caso de uma chamada ao
+  provider.
+- **Cabeçalhos (F6):** o Nginx substitui o `X-Forwarded-For` recebido pelo
+  endereço que ele viu, então um cliente não consegue forjar o próprio IP. Ele
+  repassa um `X-Request-ID` em formato UUID ou gera um a partir do
+  `$request_id`. O `/metrics` responde 404 no balanceador, e as métricas são
+  coletadas direto em cada instância.
+- **Instâncias (F2):** `node scripts/api-instances.js --count 3 [--log-dir <pasta>]`
+  sobe de 1 a 3 processos a partir de `dist/`, nas portas 8061 a 8063, com o
+  mesmo ambiente. Só `PORT` e `INSTANCE_ID` (`api-1`, `api-2`, `api-3`) mudam. Se
+  `JWT_SECRET` faltar, o script gera um segredo e o passa a todas. Ctrl+C,
+  SIGTERM ou a mensagem IPC `{type: "stop"}` encerram todas. Se uma instância
+  morrer, o script encerra o grupo; reinício e encerramento gracioso ficam para
+  a 10.3.
+- **`X-Instance-Id`:** com `INSTANCE_ID` definido, toda resposta traz o nome da
+  instância. Nenhum outro detalhe interno é exposto.
+
+### Subir localmente
+
+```powershell
+docker compose -f docker-compose.cache.yml up -d
+```
+
+```powershell
+docker compose -f docker-compose.api-lb.yml up -d
+```
+
+```powershell
+npm run build; $env:TRUST_PROXY_HOPS = "1"; node scripts/api-instances.js --count 3
+```
+
+### IP real do cliente (`TRUST_PROXY_HOPS`, F6)
+
+`TRUST_PROXY_HOPS` diz ao Express quantos proxies à frente da API são
+confiáveis para ler o `X-Forwarded-For` (`app.set("trust proxy", n)`). O padrão é
+0: sem confiança, e o `req.ip` é o endereço da conexão. Aceita inteiros de 0 a 5.
+Atrás do Nginx local o valor é **1**. Com 1 e a API acessada direto, o cliente
+escolheria o próprio IP; por isso as instâncias escutam só em `127.0.0.1`.
+
+O evento `http.completed` registra o `clientIp` (validado com `net.isIP`), e o
+rate limiting de login usa o mesmo `req.ip`.
+
+## Rate limiting compartilhado (10.2, F3 e F4)
+
+- **Desligado por padrão** (`RATE_LIMIT_ENABLED=false`). Com `true`, a API
+  exige `CACHE_REDIS_URL` e conta no **Redis do cache** (porta 6382), com o prefixo
+  próprio `RATE_LIMIT_KEY_PREFIX` (padrão `mkt:rl`). A configuração recusa uma URL
+  que aponte para o mesmo host e porta do `DELIVERY_REDIS_URL`.
+- **Janela fixa:** `INCR` e `PEXPIRE` numa única transação `MULTI`. A chave é
+  `<prefixo>:v1:<rota>:<sha256 da identidade>:<janela>` e expira no fim da janela.
+  A identidade nunca fica em claro no Redis.
+- **Rotas e identidade:**
+
+| Rota | Identidade | Limite padrão por janela |
+| --- | --- | --- |
+| `POST /users/login` | IP do cliente (`req.ip`) | `RATE_LIMIT_LOGIN_MAX=10` |
+| `POST /checkout` | `sub` do JWT | `RATE_LIMIT_CHECKOUT_MAX=20` |
+| `POST /orders/:orderId/payment-attempts` | `sub` do JWT | `RATE_LIMIT_PAYMENT_MAX=20` |
+
+  A janela é `RATE_LIMIT_WINDOW_MS` (padrão 60 000, de 1 000 a 3 600 000). Os
+  limites vão de 1 a 10 000. Um valor inválido para o carregamento da API.
+- **Resposta:** acima do limite, `429` com `Retry-After` igual aos segundos que
+  faltam para a janela acabar e corpo `{"error": "Too many requests"}`.
+- **Sem token válido**, o checkout e o pagamento não são contados, e a própria
+  rota responde 401. O JWT é verificado sem consulta ao banco.
+- **Fail open:** se o Redis falha ou passa de 75 ms, a requisição segue. A métrica
+  `marketplace_rate_limit_requests_total{route, outcome}` conta `allowed`,
+  `blocked` e `error`. O evento `rate_limit.store.failed` (warn,
+  `RATE_LIMIT_UNAVAILABLE` ou `RATE_LIMIT_TIMEOUT`) sai no máximo uma vez a cada
+  10 s por rota. O cliente reconecta sozinho, com backoff até 30 s.
+
 ## Simulador de provider em produção (E3)
 
 Com `NODE_ENV=production`, o simulador de pagamento e refund só sobe com
@@ -176,9 +270,11 @@ provider real (fase 11), a API em produção não sobe sem ela.
 | Variáveis de resiliência dos providers (`PROVIDER_*` da 9.2) | Timeout, tentativas e breaker iguais, para o mesmo pior caso por requisição. |
 | `RECONCILE_*` | O prazo de revisão manual precisa ser o mesmo para qualquer processo que rode o job. |
 | `METRICS_ENABLED`, `CLOUDINARY_*`, `LOG_LEVEL` | Observabilidade e upload consistentes. |
+| `RATE_LIMIT_*` | O contador é um só; limites ou janelas diferentes dariam respostas diferentes à mesma identidade. |
+| `TRUST_PROXY_HOPS` | Com valores diferentes, a mesma requisição seria contada por IPs diferentes. |
 | CORS | As origens estão fixas em `src/server.ts`; iguais por construção. |
 
-Podem variar por processo: `PORT`, `DATABASE_CONNECTION_LIMIT`,
+Podem variar por processo: `PORT`, `INSTANCE_ID`, `DATABASE_CONNECTION_LIMIT`,
 `DATABASE_POOL_TIMEOUT_S` e `DELIVERY_WORKER_CONCURRENCY`.
 
 ## Testes
@@ -208,3 +304,23 @@ npm run test:load-api-start
   com o opt-in e para com a mensagem explicativa sem ele. Nenhuma carga é gerada.
 - `test:provider-scenarios` ganhou 2 testes do opt-in: configuração e
   carregamento real do módulo em produção.
+
+### Testes da 10.2
+
+```powershell
+npm run test:rate-limit
+```
+
+```powershell
+npm run test:api-load-balancer
+```
+
+- `test:rate-limit`: 13 testes unitários. Cobrem a configuração (desligada por
+  padrão, valores inválidos, Redis da fila recusado), a contagem, a janela, o
+  `429` com `Retry-After`, as identidades, o fail open com log limitado, o
+  helper do `P2024`, o `TRUST_PROXY_HOPS` e o `INSTANCE_ID`.
+- `test:api-load-balancer`: 9 testes com 3 instâncias atrás do Nginx, contra
+  `marketplace_dev` e o Redis do cache. Exige o PostgreSQL de dev, o Redis do
+  cache e o Nginx já de pé. O teste sobe e encerra as instâncias, e para o Redis
+  do cache por alguns segundos para checar o fail open. Não fica no
+  `run-all-tests`, porque depende do Nginx.

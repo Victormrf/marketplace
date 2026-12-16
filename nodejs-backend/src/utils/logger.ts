@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { trace, isSpanContextValid } from "@opentelemetry/api";
 import { getRequestId } from "./requestContext";
 import { CHECKOUT_CONFLICT_CODES } from "../types/checkout";
@@ -25,8 +26,13 @@ const logCodes = [
   "CACHE_UNAVAILABLE",
   "CACHE_TIMEOUT",
   "CACHE_INVALID_VALUE",
+  "RATE_LIMIT_UNAVAILABLE",
+  "RATE_LIMIT_TIMEOUT",
 ] as const;
 export type LogCode = (typeof logCodes)[number];
+
+/** Same rule as INSTANCE_ID in src/server.ts. */
+const INSTANCE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 const levels = { debug: 10, info: 20, warn: 30, error: 40 };
 type LogLevel = keyof typeof levels;
@@ -61,6 +67,7 @@ const events = [
   "reconciliation.run.completed",
   "reconciliation.record.stale",
   "database.pool.configured",
+  "rate_limit.store.failed",
 ] as const;
 type LogEvent = (typeof events)[number];
 
@@ -83,6 +90,9 @@ type LogContext = {
   poolTimeoutS?: number;
   connectionLimitSource?: "url" | "env" | "default";
   poolTimeoutSource?: "url" | "env" | "default";
+  /** Client address as Express resolves it (trust proxy aware). */
+  clientIp?: string;
+  instanceId?: string;
 };
 
 type LogRecord = {
@@ -159,6 +169,15 @@ function safeContext(input: LogContext): LogContext {
   }
   if (typeof input.dryRun === "boolean") {
     result.dryRun = input.dryRun;
+  }
+  if (typeof input.clientIp === "string" && isIP(input.clientIp) !== 0) {
+    result.clientIp = input.clientIp;
+  }
+  if (
+    typeof input.instanceId === "string" &&
+    INSTANCE_ID_PATTERN.test(input.instanceId)
+  ) {
+    result.instanceId = input.instanceId;
   }
   for (const field of ["connectionLimitSource", "poolTimeoutSource"] as const) {
     const value = input[field];

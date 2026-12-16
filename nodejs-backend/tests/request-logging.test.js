@@ -705,10 +705,17 @@ test("only recognized Prisma types/codes distinguish database availability and t
     });
     const id = randomUUID();
     const response = await checkout(id);
-    assert.equal(response.status, 500);
-    assert.deepEqual(await response.json(), {
-      message: "Internal Server Error",
-    });
+    // Step 10.2: an exhausted pool (P2024) is a retryable 503; the rest stay 500.
+    const exhausted =
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2024";
+    assert.equal(response.status, exhausted ? 503 : 500);
+    assert.deepEqual(
+      await response.json(),
+      exhausted
+        ? { error: "Service temporarily unavailable" }
+        : { message: "Internal Server Error" },
+    );
     const entries = forRequest(id);
     assert.deepEqual(
       entries.map((entry) => entry.event),

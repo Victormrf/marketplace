@@ -8,6 +8,7 @@ import {
   ValidationError,
 } from "../utils/customErrors";
 
+import { respondPoolExhausted } from "./databaseErrorResponse";
 export const cartRoutes = Router();
 cartRoutes.use(authMiddleware);
 
@@ -20,6 +21,7 @@ function sendError(error: unknown, res: Response) {
     return res.status(404).json({ error: error.message });
   if (error instanceof ConflictError)
     return res.status(409).json({ error: error.message });
+  if (respondPoolExhausted(error, res)) return res;
   return res.status(500).json({ message: "Internal Server Error" });
 }
 

@@ -21,6 +21,7 @@ const testFiles = [
   "tests/database-pool.test.js",
   "tests/database-pool.integration.test.js",
   "tests/load-api-start.test.js",
+  "tests/rate-limit.test.js",
   "tests/payments.integration.test.js",
   "tests/refunds.integration.test.js",
   "tests/delivery-progression.test.js",

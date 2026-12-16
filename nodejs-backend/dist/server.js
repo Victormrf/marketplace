@@ -45,7 +45,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.app = void 0;
+exports.rateLimits = exports.app = void 0;
 const tracing_1 = require("./observability/tracing");
 const express_1 = __importDefault(require("express"));
 const db_1 = __importStar(require("./config/db"));
@@ -73,8 +73,25 @@ const productDetailCache_1 = require("./cache/productDetailCache");
 const metrics_1 = require("./observability/metrics");
 const postgresMetrics_1 = require("./observability/postgresMetrics");
 const health_1 = require("./observability/health");
+const instance_1 = require("./config/instance");
+const rateLimit_1 = require("./middlewares/rateLimit");
 const app = (0, express_1.default)();
 exports.app = app;
+const proxyHops = (0, instance_1.trustProxyHops)();
+const currentInstance = (0, instance_1.instanceId)();
+// Off by default; with RATE_LIMIT_ENABLED=true it counts in the cache Redis.
+const rateLimits = (0, rateLimit_1.createRateLimitRuntime)();
+exports.rateLimits = rateLimits;
+if (proxyHops > 0) {
+    // req.ip becomes the client address from X-Forwarded-For, behind that many proxies.
+    app.set("trust proxy", proxyHops);
+}
+if (currentInstance) {
+    app.use((_req, res, next) => {
+        res.setHeader("X-Instance-Id", currentInstance);
+        next();
+    });
+}
 app.use(tracing_1.catalogTracing);
 app.use((0, requestLogging_1.requestLogging)());
 if (metrics_1.metrics.enabled) {
@@ -105,6 +122,12 @@ app.use((0, cors_1.default)({
     credentials: true,
 }));
 app.use((0, cookie_parser_1.default)());
+if (rateLimits.enabled) {
+    // Before the routers, so a blocked request never reaches the handler.
+    app.post("/users/login", rateLimits.login);
+    app.post("/checkout", rateLimits.checkout);
+    app.post("/orders/:orderId/payment-attempts", rateLimits.paymentAttempt);
+}
 app.use("/users", authController_1.authRoutes);
 app.use("/users", userController_1.userRoutes);
 app.use("/customers/addresses", customerAddressController_1.customerAddressRoutes);
@@ -141,6 +164,7 @@ function shutdown() {
         yield postgresCollector.stop();
         yield (0, tracing_1.stopTracing)();
         yield productDetailCache_1.productDetailCacheRuntime.close();
+        yield rateLimits.close();
         yield db_1.default.$disconnect();
         logger_1.logger.info("server.stopped");
         process.exit(0);

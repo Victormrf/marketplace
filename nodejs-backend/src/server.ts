@@ -30,8 +30,25 @@ import {
 } from "./observability/postgresMetrics";
 
 import { liveness, readiness, checkDatabase } from "./observability/health";
+import { instanceId, trustProxyHops } from "./config/instance";
+import { createRateLimitRuntime } from "./middlewares/rateLimit";
 
 const app = express();
+const proxyHops = trustProxyHops();
+const currentInstance = instanceId();
+// Off by default; with RATE_LIMIT_ENABLED=true it counts in the cache Redis.
+const rateLimits = createRateLimitRuntime();
+
+if (proxyHops > 0) {
+  // req.ip becomes the client address from X-Forwarded-For, behind that many proxies.
+  app.set("trust proxy", proxyHops);
+}
+if (currentInstance) {
+  app.use((_req, res, next) => {
+    res.setHeader("X-Instance-Id", currentInstance);
+    next();
+  });
+}
 app.use(catalogTracing);
 app.use(requestLogging());
 if (metrics.enabled) {
@@ -76,6 +93,13 @@ app.use(
 
 app.use(cookieParser());
 
+if (rateLimits.enabled) {
+  // Before the routers, so a blocked request never reaches the handler.
+  app.post("/users/login", rateLimits.login);
+  app.post("/checkout", rateLimits.checkout);
+  app.post("/orders/:orderId/payment-attempts", rateLimits.paymentAttempt);
+}
+
 app.use("/users", authRoutes);
 app.use("/users", userRoutes);
 app.use("/customers/addresses", customerAddressRoutes);
@@ -115,6 +139,7 @@ async function shutdown() {
   await postgresCollector.stop();
   await stopTracing();
   await productDetailCacheRuntime.close();
+  await rateLimits.close();
   await prisma.$disconnect();
   logger.info("server.stopped");
   process.exit(0);
@@ -130,4 +155,4 @@ if (require.main === module) {
   });
 }
 
-export { app };
+export { app, rateLimits };

@@ -15,6 +15,7 @@ const express_1 = require("express");
 const authMiddleware_1 = require("../middlewares/authMiddleware");
 const orderService_1 = require("../services/orderService");
 const customErrors_1 = require("../utils/customErrors");
+const databaseErrorResponse_1 = require("./databaseErrorResponse");
 exports.orderRoutes = (0, express_1.Router)();
 const service = new orderService_1.OrderService();
 function pagination(req) {
@@ -62,6 +63,8 @@ function handle(error, res) {
         return res.status(404).json({ error: error.message });
     if (error instanceof customErrors_1.ConflictError)
         return res.status(409).json({ error: error.message });
+    if ((0, databaseErrorResponse_1.respondPoolExhausted)(error, res))
+        return res;
     return res.status(500).json({ error: "Internal Server Error" });
 }
 exports.orderRoutes.get("/", authMiddleware_1.authMiddleware, (req, res) => __awaiter(void 0, void 0, void 0, function* () {

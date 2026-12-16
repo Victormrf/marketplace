@@ -3,6 +3,7 @@ import { AuthService } from "../services/authService";
 import { InvalidCredentialsError } from "../utils/customErrors";
 import { cookieOptions } from "../utils/jwt";
 
+import { respondPoolExhausted } from "./databaseErrorResponse";
 export const authRoutes = Router();
 const authService = new AuthService();
 
@@ -16,6 +17,7 @@ authRoutes.post("/login", async (req, res) => {
       res.status(401).json({ message: "Invalid credentials" });
       return;
     }
+    if (respondPoolExhausted(error, res)) return;
     res.status(500).json({ message: "Internal Server Error" });
   }
 });
