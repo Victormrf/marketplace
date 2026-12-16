@@ -45,7 +45,8 @@ const POOL_PORT = 8064;
 const CACHE_REDIS_URL = "redis://127.0.0.1:6382/0";
 const CACHE_CONTAINER = "marketplace-product-cache-redis-1";
 const NGINX_CONTAINER = "marketplace-api-lb-nginx-1";
-const APPLICATION_NAME = "mkt-lb-test";
+// One name per run: connections left by an earlier run are never counted.
+const APPLICATION_NAME = `mkt-lb-test-${randomBytes(4).toString("hex")}`;
 const CONNECTION_LIMIT = 4;
 const LOGIN_MAX = 5;
 const WINDOW_MS = 60_000;
@@ -452,6 +453,48 @@ async function avoidWindowEdge(marginMs = 15_000) {
   }
 }
 
+/**
+ * nginx may still hold keepalive connections or failure marks from instances
+ * of an earlier run (fail_timeout 10 s). Waits until every instance answers
+ * through it several times in a row.
+ */
+async function waitForBalancer() {
+  let streak = 0;
+  const seen = new Set();
+
+  for (
+    let attempt = 0;
+    attempt < 80 && (streak < 9 || seen.size < 3);
+    attempt += 1
+  ) {
+    const response = await fetch(`${LB}/health/live`);
+
+    if (response.status === 200) {
+      streak += 1;
+      seen.add(response.headers.get("x-instance-id"));
+    } else {
+      streak = 0;
+      seen.clear();
+      await sleep(500);
+    }
+  }
+
+  assert.ok(
+    streak >= 9 && seen.size === 3,
+    `nginx did not settle: streak ${streak}, instances ${[...seen].join(",")}`,
+  );
+}
+
+async function connectionsOfThisRun() {
+  const [row] = await prisma.$queryRaw`
+    SELECT count(*)::int AS connections
+    FROM pg_stat_activity
+    WHERE application_name = ${APPLICATION_NAME}
+  `;
+
+  return row.connections;
+}
+
 // --- Lifecycle ------------------------------------------------------------------
 
 test.before(async () => {
@@ -484,22 +527,7 @@ test.before(async () => {
     ready.instances.map((instance) => instance.port),
     PORTS,
   );
-  // nginx may still hold keepalive connections or failure marks from
-  // instances of an earlier run (fail_timeout 10 s); wait until it answers
-  // steadily. Recovery from restarts is step 10.3.
-  let streak = 0;
-
-  for (let attempt = 0; attempt < 60 && streak < 6; attempt += 1) {
-    const response = await fetch(`${LB}/health/live`);
-
-    streak = response.status === 200 ? streak + 1 : 0;
-
-    if (streak === 0) {
-      await sleep(500);
-    }
-  }
-
-  assert.equal(streak, 6, "nginx did not reach the instances");
+  await waitForBalancer();
 });
 
 test.after(async () => {
@@ -677,37 +705,37 @@ test("two instances competing for the last unit do not oversell", async () => {
 });
 
 test("database connections stay within the per-instance budget", async () => {
+  await waitForBalancer();
+
   const headers = bearer(id.a);
-  const peaks = [];
+  const samples = [];
   const burst = Promise.all(
-    Array.from({ length: 24 }, () => fetch(`${LB}/cart`, { headers })),
+    Array.from({ length: 24 }, () =>
+      fetch(`${LB}/cart`, { headers }).then(
+        (response) => response.status,
+        () => "connection",
+      ),
+    ),
   );
 
   for (let sample = 0; sample < 5; sample += 1) {
-    const [row] = await prisma.$queryRaw`
-      SELECT count(*)::int AS connections
-      FROM pg_stat_activity
-      WHERE application_name = ${APPLICATION_NAME}
-    `;
-
-    peaks.push(row.connections);
+    samples.push(await connectionsOfThisRun());
     await sleep(40);
   }
 
-  const responses = await burst;
-  const [after] = await prisma.$queryRaw`
-    SELECT count(*)::int AS connections
-    FROM pg_stat_activity
-    WHERE application_name = ${APPLICATION_NAME}
-  `;
+  const statuses = await burst;
 
-  peaks.push(after.connections);
-  assert.ok(responses.every((response) => response.status === 200));
-  assert.ok(Math.max(...peaks) >= 1);
+  samples.push(await connectionsOfThisRun());
+
+  const peak = Math.max(...samples);
+  const detail = `peak ${peak} (samples ${samples.join(",")}), statuses ${statuses.join(",")}`;
+
   assert.ok(
-    Math.max(...peaks) <= PORTS.length * CONNECTION_LIMIT,
-    `peak ${Math.max(...peaks)}`,
+    statuses.every((status) => status === 200),
+    detail,
   );
+  assert.ok(peak >= 1, detail);
+  assert.ok(peak <= PORTS.length * CONNECTION_LIMIT, detail);
 
   const configured = instanceLogLines().filter(
     (line) => line.event === "database.pool.configured",
