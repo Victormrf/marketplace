@@ -45,7 +45,11 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.rateLimits = exports.app = void 0;
+exports.rateLimits = exports.app = exports.SHUTDOWN_TIMEOUT_EXIT_CODE = exports.DEFAULT_SHUTDOWN_TIMEOUT_MS = void 0;
+exports.shutdownTimeoutMs = shutdownTimeoutMs;
+exports.drainServer = drainServer;
+exports.shutdown = shutdown;
+exports.listen = listen;
 const tracing_1 = require("./observability/tracing");
 const express_1 = __importDefault(require("express"));
 const db_1 = __importStar(require("./config/db"));
@@ -75,8 +79,57 @@ const postgresMetrics_1 = require("./observability/postgresMetrics");
 const health_1 = require("./observability/health");
 const instance_1 = require("./config/instance");
 const rateLimit_1 = require("./middlewares/rateLimit");
+const customErrors_1 = require("./utils/customErrors");
+exports.DEFAULT_SHUTDOWN_TIMEOUT_MS = 15000;
+/** Exit code when in-flight requests outlived SHUTDOWN_TIMEOUT_MS. */
+exports.SHUTDOWN_TIMEOUT_EXIT_CODE = 3;
+const RESOURCE_CLOSE_TIMEOUT_MS = 5000;
+/** After the deadline the stuck requests are abandoned: close resources quickly. */
+const RESOURCE_CLOSE_AFTER_TIMEOUT_MS = 1000;
+/**
+ * SHUTDOWN_TIMEOUT_MS: how long a stopping instance waits for in-flight
+ * requests. The default (15 s) is above the 9.6 s worst case of a request
+ * that calls a provider.
+ */
+function shutdownTimeoutMs(env = process.env) {
+    const raw = env.SHUTDOWN_TIMEOUT_MS;
+    if (raw === undefined || raw.trim() === "") {
+        return exports.DEFAULT_SHUTDOWN_TIMEOUT_MS;
+    }
+    const value = Number(raw);
+    if (!/^\d+$/.test(raw.trim()) || value < 1000 || value > 120000) {
+        throw new customErrors_1.ValidationError("SHUTDOWN_TIMEOUT_MS must be an integer between 1000 and 120000");
+    }
+    return value;
+}
+/**
+ * Stops accepting connections and waits for the open ones to finish, up to
+ * `timeoutMs`. Keep-alive sockets are closed as soon as they become idle.
+ * Resolves true when every connection ended, false when the deadline won.
+ */
+function drainServer(server, timeoutMs) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (drained) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            clearInterval(idleSweep);
+            clearTimeout(deadline);
+            resolve(drained);
+        };
+        const idleSweep = setInterval(() => server.closeIdleConnections(), 250);
+        const deadline = setTimeout(() => finish(false), timeoutMs);
+        server.close(() => finish(true));
+        server.closeIdleConnections();
+    });
+}
 const app = (0, express_1.default)();
 exports.app = app;
+const shutdownDeadlineMs = shutdownTimeoutMs();
+let draining = false;
+let inFlight = 0;
 const proxyHops = (0, instance_1.trustProxyHops)();
 const currentInstance = (0, instance_1.instanceId)();
 // Off by default; with RATE_LIMIT_ENABLED=true it counts in the cache Redis.
@@ -86,6 +139,17 @@ if (proxyHops > 0) {
     // req.ip becomes the client address from X-Forwarded-For, behind that many proxies.
     app.set("trust proxy", proxyHops);
 }
+app.use((_req, res, next) => {
+    inFlight += 1;
+    res.once("close", () => {
+        inFlight -= 1;
+    });
+    if (draining) {
+        // The client (or nginx) must not reuse this connection to reach us again.
+        res.setHeader("Connection", "close");
+    }
+    next();
+});
 if (currentInstance) {
     app.use((_req, res, next) => {
         res.setHeader("X-Instance-Id", currentInstance);
@@ -98,7 +162,7 @@ if (metrics_1.metrics.enabled) {
     app.get("/metrics", (0, metrics_1.metricsHandler)());
 }
 app.get("/health/live", health_1.liveness);
-app.get("/health/ready", (0, health_1.readiness)(() => (0, health_1.checkDatabase)(db_1.default)));
+app.get("/health/ready", (0, health_1.readiness)(() => (0, health_1.checkDatabase)(db_1.default), 1500, 1000, () => draining));
 app.use(express_1.default.json());
 const PORT = process.env.PORT || 8000;
 app.get("/", (req, res) => {
@@ -147,33 +211,66 @@ app.use("/checkout", checkoutController_1.checkoutRoutes);
 const postgresCollector = (0, postgresMetrics_1.createPostgresCollector)(() => (0, postgresMetrics_1.readPostgresSnapshot)(db_1.default));
 let httpServer;
 let shuttingDown = false;
-// Stop collection before closing Prisma; importing app does not start a poller.
+function closeResources() {
+    return __awaiter(this, void 0, void 0, function* () {
+        // Stop collection before closing Prisma; importing app does not start a poller.
+        yield postgresCollector.stop();
+        yield (0, tracing_1.stopTracing)();
+        yield productDetailCache_1.productDetailCacheRuntime.close();
+        yield rateLimits.close();
+        yield db_1.default.$disconnect();
+    });
+}
+/**
+ * Graceful stop: readiness turns 503, no new connections are accepted, and
+ * in-flight requests get up to SHUTDOWN_TIMEOUT_MS to finish. Past the
+ * deadline the process exits anyway, with SHUTDOWN_TIMEOUT_EXIT_CODE.
+ */
 function shutdown() {
     return __awaiter(this, void 0, void 0, function* () {
         if (shuttingDown) {
             return;
         }
         shuttingDown = true;
-        if (httpServer) {
-            const server = httpServer;
-            yield new Promise((resolve) => {
-                server.close(() => resolve());
-                server.closeIdleConnections();
+        draining = true;
+        const started = Date.now();
+        logger_1.logger.info("server.stopping", { count: inFlight });
+        const drained = httpServer
+            ? yield drainServer(httpServer, shutdownDeadlineMs)
+            : true;
+        if (!drained) {
+            logger_1.logger.error("server.shutdown.timeout", {
+                code: "SHUTDOWN_TIMEOUT",
+                count: inFlight,
+                durationMs: Date.now() - started,
             });
+            httpServer === null || httpServer === void 0 ? void 0 : httpServer.closeAllConnections();
         }
-        yield postgresCollector.stop();
-        yield (0, tracing_1.stopTracing)();
-        yield productDetailCache_1.productDetailCacheRuntime.close();
-        yield rateLimits.close();
-        yield db_1.default.$disconnect();
-        logger_1.logger.info("server.stopped");
-        process.exit(0);
+        let deadline;
+        yield Promise.race([
+            closeResources().catch(() => undefined),
+            new Promise((resolve) => {
+                deadline = setTimeout(resolve, drained ? RESOURCE_CLOSE_TIMEOUT_MS : RESOURCE_CLOSE_AFTER_TIMEOUT_MS);
+            }),
+        ]);
+        clearTimeout(deadline);
+        if (drained) {
+            logger_1.logger.info("server.stopped", { durationMs: Date.now() - started });
+        }
+        process.exit(drained ? 0 : exports.SHUTDOWN_TIMEOUT_EXIT_CODE);
     });
 }
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+/** Starts the HTTP listener used by shutdown(); `host` defaults to all interfaces. */
+function listen(port, host, onListening) {
+    httpServer = host
+        ? app.listen(port, host, onListening)
+        : app.listen(port, onListening);
+    return httpServer;
+}
+process.on("SIGINT", () => void shutdown());
+process.on("SIGTERM", () => void shutdown());
 if (require.main === module) {
-    httpServer = app.listen(PORT, () => {
+    listen(Number(PORT), undefined, () => {
         postgresCollector.start();
         (0, db_1.logDatabasePool)();
         logger_1.logger.info("server.started", { port: Number(PORT) });

@@ -26,7 +26,12 @@ const liveness = (_req, res) => {
     res.json({ status: "live" });
 };
 exports.liveness = liveness;
-function readiness(check, timeoutMs = 1500, cacheMs = 1000) {
+/**
+ * `draining` turns readiness into 503 at once, without probing the database:
+ * an instance that is shutting down must leave the rotation even if the
+ * database is fine.
+ */
+function readiness(check, timeoutMs = 1500, cacheMs = 1000, draining = () => false) {
     let pending;
     let cached;
     function inspect() {
@@ -67,8 +72,12 @@ function readiness(check, timeoutMs = 1500, cacheMs = 1000) {
         });
     }
     return (_req, res) => __awaiter(this, void 0, void 0, function* () {
-        const ready = yield inspect();
         res.setHeader("Cache-Control", "no-store");
+        if (draining()) {
+            res.status(503).json({ status: "draining" });
+            return;
+        }
+        const ready = yield inspect();
         res
             .status(ready ? 200 : 503)
             .json({ status: ready ? "ready" : "unavailable" });

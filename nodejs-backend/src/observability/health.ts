@@ -17,10 +17,16 @@ export const liveness: RequestHandler = (_req, res) => {
   res.json({ status: "live" });
 };
 
+/**
+ * `draining` turns readiness into 503 at once, without probing the database:
+ * an instance that is shutting down must leave the rotation even if the
+ * database is fine.
+ */
 export function readiness(
   check: () => Promise<void>,
   timeoutMs = 1500,
   cacheMs = 1000,
+  draining: () => boolean = () => false,
 ): RequestHandler {
   let pending: Promise<boolean> | undefined;
   let cached: { ready: boolean; until: number } | undefined;
@@ -66,8 +72,12 @@ export function readiness(
   }
 
   return async (_req, res) => {
-    const ready = await inspect();
     res.setHeader("Cache-Control", "no-store");
+    if (draining()) {
+      res.status(503).json({ status: "draining" });
+      return;
+    }
+    const ready = await inspect();
     res
       .status(ready ? 200 : 503)
       .json({ status: ready ? "ready" : "unavailable" });
