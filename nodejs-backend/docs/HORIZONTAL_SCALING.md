@@ -1,4 +1,4 @@
-# Escala horizontal — estado, conexões, load balancer e falhas (etapas 10.1 a 10.3)
+# Escala horizontal — estado, conexões, load balancer, falhas e comparação (etapas 10.1 a 10.4)
 
 Preparação para rodar várias instâncias da API e dos workers (fase 10). Esta
 etapa não sobe várias instâncias: a análise foi feita pelo código e por testes
@@ -311,6 +311,32 @@ e checkout 1. Cada checkout adiciona um item ao carrinho e cria o pedido com uma
 | Worker morto no meio do job | Job reprocessado 60 s depois da queda (`stalledCounter` 1), um único avanço |
 | Worker parado com cuidado | O fechamento esperou o job em andamento e devolveu sucesso |
 | Integridade | 240 chaves de checkout, 240 pedidos no banco, 240 confirmados ao cliente; reservas e histórico conferem |
+
+## Comparação 1 × 3 instâncias (10.4)
+
+As rodadas autorizadas (leituras de produto e catálogo com 2, 5 e 10 VUs, os
+dois checkouts de referência e o cache ligado e desligado) **não foram
+executadas**. A guarda de memória as bloqueou antes de qualquer requisição: o
+host tinha de 0,95 a 1,20 GiB livres, e o mínimo é 1,25 GiB.
+
+Sem rodadas, não há vazão nem latência para comparar. O que foi medido é que,
+nesta máquina, a memória do host barra a escala antes do banco ou da CPU. O
+resultado e as hipóteses estão no
+[resumo da 10.4](../../architecture-revamp/10-escala-horizontal/STEP_10_4_SCALE_COMPARISON_SUMMARY.md).
+
+O harness ficou pronto para as rodadas:
+
+- `load:instances` sobe as 3 instâncias em `marketplace_scale` para o Nginx em
+  8060;
+- cada rodada é escolhida pelo ID do seu ticket em `load/plan.json`;
+- o Prometheus (`observability/prometheus.yml`) coleta 8061, 8062 e 8063.
+
+Os comandos estão no [LOAD_TEST_PLAN.md](LOAD_TEST_PLAN.md).
+
+Ao ler os números, lembre que o `read.k6.js` faz 1 s de pausa por iteração:
+10 VUs pedem no máximo cerca de 10 req/s. Nesse volume, a diferença entre 1 e
+3 instâncias tende a aparecer na latência, não na vazão. Comparar a vazão
+máxima exigiria outra carga e outra autorização.
 
 ## Rate limiting compartilhado (10.2, F3 e F4)
 
