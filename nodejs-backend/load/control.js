@@ -289,38 +289,45 @@ function instances() {
   const stop = () => child.send({ type: "stop" });
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+  // A slow or failed read skips one sample; the collector's freshness check
+  // (4 s) still interrupts a round whose telemetry stops. Only a restarted
+  // instance stops the group.
   const poll = async () => {
+    let samples;
     try {
-      const samples = [];
+      samples = [];
       for (const port of ports) {
         const response = await fetch(`http://127.0.0.1:${port}/metrics`, {
           redirect: "error",
-          signal: AbortSignal.timeout(800),
+          signal: AbortSignal.timeout(2000),
         });
         if (response.status !== 200) {
           throw new Error("Instance metrics unavailable");
         }
         samples.push({ port, ...parseProcessMetrics(await response.text()) });
       }
-      const current = samples.map((item) => item.startedAtSeconds);
-      starts ??= current;
-      // A restarted instance is another process: stop publishing telemetry,
-      // so the collector sees stale data and interrupts the round.
-      if (current.some((value, index) => value !== starts[index])) {
-        throw new Error("An API instance restarted; telemetry stopped");
-      }
-      const temporary = path.join(directory, "api-metrics.tmp");
-      fs.writeFileSync(
-        temporary,
-        JSON.stringify(aggregateInstances(identity, samples)),
-      );
-      fs.renameSync(temporary, path.join(directory, "api-metrics.json"));
-      timer = setTimeout(poll, 1000);
     } catch (error) {
-      console.error(error.message);
+      console.error(`Instance metrics sample skipped: ${error.message}`);
+      timer = setTimeout(poll, 1000);
+      return;
+    }
+    const current = samples.map((item) => item.startedAtSeconds);
+    starts ??= current;
+    // A restarted instance is another process: stop publishing telemetry,
+    // so the collector sees stale data and interrupts the round.
+    if (current.some((value, index) => value !== starts[index])) {
+      console.error("An API instance restarted; telemetry stopped");
       process.exitCode = 1;
       stop();
+      return;
     }
+    const temporary = path.join(directory, "api-metrics.tmp");
+    fs.writeFileSync(
+      temporary,
+      JSON.stringify(aggregateInstances(identity, samples)),
+    );
+    fs.renameSync(temporary, path.join(directory, "api-metrics.json"));
+    timer = setTimeout(poll, 1000);
   };
   child.on("message", (message) => {
     if (message?.type !== "ready") {
