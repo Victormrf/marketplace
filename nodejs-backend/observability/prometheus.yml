@@ -4,7 +4,13 @@ global:
 scrape_configs:
   - job_name: marketplace-api
     static_configs:
-      - targets: [host.docker.internal:8063]
+      # 8063 is the single local API (OBSERVABILITY_LOCAL.md) and also api-3;
+      # 8061 and 8062 are the other instances behind Nginx (step 10.4). A
+      # target that is not running shows as DOWN, without other effects.
+      - targets:
+          - host.docker.internal:8061
+          - host.docker.internal:8062
+          - host.docker.internal:8063
     authorization:
       type: Bearer
       credentials_file: /run/secrets/metrics-token
