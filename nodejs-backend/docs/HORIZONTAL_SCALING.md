@@ -314,14 +314,23 @@ e checkout 1. Cada checkout adiciona um item ao carrinho e cria o pedido com uma
 
 ## Comparação 1 × 3 instâncias (10.4)
 
-As rodadas autorizadas (leituras de produto e catálogo com 2, 5 e 10 VUs, os
-dois checkouts de referência e o cache ligado e desligado) **não foram
-executadas**. A guarda de memória as bloqueou antes de qualquer requisição: o
-host tinha de 0,95 a 1,20 GiB livres, e o mínimo é 1,25 GiB.
+Leituras de produto e catálogo com 2, 5 e 10 VUs em `marketplace_scale`, com 1
+instância (8051) e com 3 atrás do Nginx (8060):
 
-Sem rodadas, não há vazão nem latência para comparar. O que foi medido é que,
-nesta máquina, a memória do host barra a escala antes do banco ou da CPU. O
-resultado e as hipóteses estão no
+- **Sem ganho de vazão nesta carga.** Com 2 VUs, 3 instâncias ficaram 2 a 4 ms
+  mais lentas no p50 por causa do salto pelo Nginx (produto: 12,5 contra 10,5
+  ms).
+- Com 10 VUs e 1 instância, a API usou no máximo 9% de um núcleo e o
+  PostgreSQL, 9%. Não há saturação para dividir.
+- As consultas por request (produto 4, catálogo 5) são iguais nas duas
+  configurações.
+- 6 das 12 leituras foram interrompidas por paradas de vários segundos nas
+  conexões locais (Docker/loopback), não pela aplicação.
+- Os dois checkouts de referência deram o resultado esperado nas duas
+  configurações: um pedido e um conflito; uma criação e um replay.
+- O cache (H4) não foi medido.
+
+Números, causa das interrupções e hipóteses no
 [resumo da 10.4](../../architecture-revamp/10-escala-horizontal/STEP_10_4_SCALE_COMPARISON_SUMMARY.md).
 
 O harness ficou pronto para as rodadas:

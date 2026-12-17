@@ -2,9 +2,11 @@
 
 ## Etapa 10.4 — comparação 1 × 3 instâncias (16/12/2026)
 
-**Estado:** os 18 tickets estão registrados e nenhum foi consumido. As
-tentativas pararam na guarda de memória (0,95 a 1,20 GiB livres, mínimo 1,25
-GiB). Resultado em
+**Estado:** 16 dos 18 tickets foram consumidos: 6 leituras completas, 6
+leituras interrompidas por paradas de conexão do ambiente e as 4 escritas
+verificadas. Os dois tickets de cache (`10.4-product-3x-cache-off` e `-on`)
+continuam livres. Uma primeira tentativa tinha parado na guarda de memória.
+Resultado em
 [STEP_10_4_SCALE_COMPARISON_SUMMARY.md](../../architecture-revamp/10-escala-horizontal/STEP_10_4_SCALE_COMPARISON_SUMMARY.md).
 
 ### Mudanças no harness

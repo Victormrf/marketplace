@@ -8,105 +8,169 @@
 
 ## 1. Resultado
 
-- **Não há comparação medida.** As 18 rodadas autorizadas (H2 a H4) foram
-  bloqueadas pela guarda de memória da H5 antes de qualquer requisição. O host
-  tinha entre 0,95 e 1,20 GiB livres, e o mínimo para começar é 1,25 GiB.
-- Não dá para dizer se 3 instâncias atendem mais que 1, nem se a diferença
-  passaria do ruído.
-- O harness está pronto para as rodadas. Elas são escolhidas por ID, aceitam o
-  destino Nginx e sobem 3 instâncias com telemetria. Os 18 tickets estão
-  registrados e **nenhum foi consumido**: dá para rodar quando o host tiver
-  memória, sem nova mudança de código.
-- **Medido:** o limite que barra a escala nesta máquina hoje é a memória do
-  host, e não o banco nem a CPU.
+- **Nesta carga, 3 instâncias não atendem mais que 1.** A vazão é a mesma
+  (cerca de 2 req/s com 2 VUs), porque a pausa de 1 s do k6 limita a carga, e
+  não o servidor. Na única comparação completa (2 VUs), 3 instâncias ficaram um
+  pouco mais lentas: p50 de 12,5 contra 10,5 ms no produto e de 17,3 contra
+  12,9 ms no catálogo. Essa diferença é o custo do salto pelo Nginx, não ganho
+  de escala.
+- Com 1 instância e 10 VUs, a API usou no máximo 9% de um núcleo, e o
+  PostgreSQL, 9%. Não há saturação para 3 instâncias dividirem.
+- **O que impediu a comparação foi a instabilidade do ambiente, não a
+  capacidade.** 6 das 12 leituras terminaram; as outras 6 foram interrompidas
+  pelo próprio harness, por paradas de vários segundos fora do servidor.
+- As 4 escritas de referência passaram, em cada configuração, com o resultado
+  esperado. O dataset terminou íntegro.
+- As 2 rodadas de cache (H4) **não foram executadas** e aguardam decisão
+  (seção 5).
 
-## 2. Tabela 1 × 3 instâncias
+## 2. Tabela 1 × 3 instâncias (leituras, H2)
 
-| Cenário | Patamar | Configuração | req/s | p50 | p95 | Máximo | Erros | Respostas válidas | Situação |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Produto popular (`popular-one`) | 2, 5 e 10 VUs | 1 instância (8051) | — | — | — | — | — | — | Bloqueada: memória |
-| Produto popular (`popular-one`) | 2, 5 e 10 VUs | 3 instâncias (8060) | — | — | — | — | — | — | Bloqueada: memória |
-| Catálogo (`all`) | 2, 5 e 10 VUs | 1 instância (8051) | — | — | — | — | — | — | Bloqueada: memória |
-| Catálogo (`all`) | 2, 5 e 10 VUs | 3 instâncias (8060) | — | — | — | — | — | — | Bloqueada: memória |
+Do k6: requisições por segundo, latência no cliente e respostas válidas pelo
+oráculo SQL. "Servidor" é a média do histograma
+`marketplace_http_request_duration_seconds`, lida do `/metrics` antes e depois
+da rodada.
 
-Cada combinação tem o seu ticket (`10.4-<cenário>-<1x|3x>-<N>vu`).
+| Cenário | VUs | Config. | Situação | req/s | p50 (ms) | p95 (ms) | Máx. (ms) | Erros | Válidas | Servidor (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Produto popular | 2 | 1x | Completa | 1,98 | 10,5 | 12,2 | 32,9 | 0 | 90/90 | 6,2 |
+| Produto popular | 2 | 3x | Completa | 1,97 | 12,5 | 14,2 | 23,7 | 0 | 90/90 | 6,3 |
+| Produto popular | 5 | 1x | Completa | 4,94 | 10,9 | 13,1 | 34,0 | 0 | 225/225 | 6,2 |
+| Produto popular | 5 | 3x | Interrompida | — | — | — | — | — | — | — |
+| Produto popular | 10 | 1x | Completa | 9,84 | 15,6 | 19,0 | 21,9 | 0 | 450/450 | 9,5 |
+| Produto popular | 10 | 3x | Interrompida | — | — | — | — | — | — | 7,1 |
+| Catálogo (`all`) | 2 | 1x | Completa | 1,97 | 12,9 | 15,1 | 19,0 | 0 | 90/90 | 8,3 |
+| Catálogo (`all`) | 2 | 3x | Completa | 1,96 | 17,3 | 30,4 | 50,1 | 0 | 90/90 | 9,2 |
+| Catálogo (`all`) | 5 | 1x | Interrompida | — | — | — | — | — | — | 9,2 |
+| Catálogo (`all`) | 5 | 3x | Interrompida | — | — | — | — | — | — | 10,5 |
+| Catálogo (`all`) | 10 | 1x | Completa | 9,74 | 17,8 | 37,3 | 212,1 | 0 | 450/450 | 13,1 |
+| Catálogo (`all`) | 10 | 3x | Interrompida | — | — | — | — | — | — | 10,5 |
+
+Consultas SQL por request, de `marketplace_prisma_queries_total`: produto 4,0
+a 4,1, catálogo 5,0 a 5,2, iguais nas duas configurações. As 6 rodadas
+completas preservaram as assinaturas históricas e as invariantes.
+
+### Por que 6 rodadas foram interrompidas
+
+- Todas pararam pelo mesmo motivo: a amostra de recursos do harness
+  (transação Prisma com limite de 3 s) não terminou a tempo, e o harness
+  encerrou a rodada. A guarda funcionou como projetada e não foi alterada. O k6
+  é encerrado junto, e o resumo dele se perde.
+- A causa não está no servidor:
+  - A API respondia em 7 a 13 ms em média, com CPU baixa (até 19% de um núcleo
+    somando as 3 instâncias).
+  - O PostgreSQL usou até 13% de CPU, com no máximo 14 conexões.
+  - Havia de 1,98 a 2,66 GiB livres.
+- O travamento atinge vários processos ao mesmo tempo:
+  - a consulta do coletor ao PostgreSQL (porta do Docker);
+  - o `/metrics` das instâncias em loopback (2 leituras passaram de 2 s numa
+    rodada);
+  - o próprio k6, que entregou ao servidor só 181 a 191 requisições em 60 s,
+    quando o esperado era cerca de 450.
+- Uma sonda com o sistema ocioso (178 consultas em 45 s) não viu nenhuma parada
+  (p99 8 ms, máximo 37 ms). As paradas só aparecem com 5 VUs ou mais.
+- Com 3 instâncias, todas as rodadas de 5 e 10 VUs falharam; com 1, uma em
+  quatro.
+- **Hipótese, não medida:** perda de conexões TCP no loopback do Windows ou no
+  encaminhamento de portas do Docker Desktop. Uma conexão perdida só é retentada
+  depois de cerca de 3 s, o que bate com o limite de 3 s da amostra.
+- A primeira interrupção com 3 instâncias (produto, 5 VUs) veio de uma falha do
+  meu inicializador: uma única leitura lenta do `/metrics` derrubava as 3
+  instâncias. Isso foi corrigido no commit `0c068de`. A causa de fundo é a
+  mesma parada.
 
 ## 3. Comparação com a baseline da 5.2
 
-A 5.2 tem só referências exploratórias: 1 usuário, 5 leituras sequenciais com 1
-s de pausa, 1 instância em 8051. O produto popular teve mediana de 12,2 ms.
+| Medida | 5.2 (1 VU, 5 leituras) | 10.4, 1x, 2 VUs | 10.4, 3x, 2 VUs |
+| --- | --- | --- | --- |
+| Produto popular, mediana | 12,2 ms | 10,5 ms | 12,5 ms |
+| Amostras | 5 | 90 | 90 |
 
-- **Comparável:** o patamar de 2 VUs com 1 instância em 8051. São o mesmo
-  produto (`popular-one`), o mesmo dataset `small`, a mesma pausa e o mesmo
-  oráculo SQL. A diferença é o número de usuários e de amostras.
-- **Não comparável:** qualquer número de 3 instâncias contra a 5.2. O caminho
-  inclui o Nginx, que acrescenta um salto e o `keepalive` do upstream. A 5.2
-  também tem poucas amostras para percentis.
-- Sem rodadas, nenhuma das duas comparações tem números.
+- **Comparável:** 1 instância em 8051 contra a 5.2. São o mesmo produto, o
+  mesmo dataset `small`, a mesma pausa e o mesmo oráculo. A 10.4 confirma a
+  ordem de grandeza da 5.2 (10 a 12 ms) com 18 vezes mais amostras, e a latência
+  continua estável até 10 VUs (p95 19 ms).
+- **Não comparável:** 3 instâncias contra a 5.2, porque o caminho inclui o
+  Nginx. Também não cabem percentis da 5.2, com só 5 amostras.
 
 ## 4. Escritas (H3)
 
-| Experimento | 1 instância | 3 instâncias |
-| --- | --- | --- |
-| `checkout-shared` (2 clientes, estoque 1) | Bloqueado na preparação: memória | Não tentado; a mesma guarda bloquearia |
-| `idempotency` (mesma chave, 2 chamadas) | Não tentado; a mesma guarda bloquearia | Não tentado; a mesma guarda bloquearia |
+Experimentos de referência pelo transporte Node, com preparação, reconciliação
+e recuperação explícitas.
 
-A preparação de `checkout-shared` com 1 instância foi recusada na guarda,
-antes de qualquer escrita. A fixture continua `RECOVERED`, deixada pela 5.2. Em
-`scale_ops.reference_authorizations` só existem as duas autorizações da 5.2. Não
-há integridade nem conflitos para relatar.
+| Experimento | Config. | Resultado | Latência das 2 chamadas | Recuperação |
+| --- | --- | --- | --- | --- |
+| `checkout-shared` (2 clientes, estoque 1) | 1x | 1 pedido + 1 conflito esperado de estoque; verificado | p50 113,7 ms | `baselineIntact`, 30.349 registros |
+| `idempotency` (mesma chave) | 1x | 1 criação + 1 replay idêntico; verificado | p50 101,7 ms | `baselineIntact`, 30.349 registros |
+| `checkout-shared` | 3x | 1 pedido + 1 conflito esperado; verificado | p50 110,3 ms | `baselineIntact`, 30.349 registros |
+| `idempotency` | 3x | 1 criação + 1 replay idêntico; verificado | p50 98,3 ms | `baselineIntact`, 30.349 registros |
+
+- Nenhum erro técnico.
+- Com 3 instâncias, as duas chamadas sobrepostas podem cair em instâncias
+  diferentes. A trava no banco e a chave de idempotência continuaram dando um
+  único efeito.
+- Cada ticket foi registrado uma vez em `scale_ops.reference_authorizations`.
 
 ## 5. Cache do detalhe de produto (H4)
 
-As rodadas `10.4-product-3x-cache-off` e `10.4-product-3x-cache-on` (10 VUs, 3
-instâncias, Redis do cache de pé) **não foram executadas**. Continua valendo o
-que a 8.3 mediu em `marketplace_dev`: 4 consultas por request sem cache e no
-miss, 1 no acerto. A pendência de latência da 8.3 segue aberta.
+`10.4-product-3x-cache-off` e `-cache-on` **não foram executadas**. As duas
+são de 3 instâncias com 10 VUs, combinação em que todas as rodadas falharam
+pelas paradas. Rodá-las agora provavelmente gastaria os dois tickets sem
+resultado. Os tickets continuam livres.
+
+Dado medido indiretamente: sem cache, o produto custa 4 consultas SQL por
+request em escala, como a 8.3 mediu em dev. Mas a API já responde em cerca de
+6 ms no servidor e usa menos de 10% de um núcleo com 10 VUs. Nessa carga, o
+cache teria pouco a ganhar em latência.
 
 ## 6. Próximo limite de escala
 
 **Medido:**
 
-- Com o PostgreSQL de escala de pé (36 MiB no container), o host oscilou entre
-  0,95 e 1,50 GiB livres.
-- Sem nenhum processo desta etapa, ficou em 1,20 GiB, abaixo dos 1,25 GiB
-  exigidos para começar.
-- A máquina tem 15,9 GiB e 12 núcleos lógicos. A memória é ocupada por
-  aplicativos do usuário e pela VM do Docker, que não foram encerrados.
+- Até 10 VUs (cerca de 10 req/s), nenhum recurso do servidor chega perto do
+  limite:
+  - API: até 9% de um núcleo com 1 instância e até 19% somando 3 instâncias;
+  - PostgreSQL: até 13% de CPU, no máximo 14 conexões (a guarda para em 20);
+  - host: até 25% de CPU.
+- Memória: cada instância ocupa cerca de 85 a 100 MiB. As 3 somaram até 285
+  MiB, contra 122 MiB de uma instância sozinha. Na primeira tentativa, o host
+  tinha só 0,95 a 1,20 GiB livres e a guarda bloqueou tudo. Nesta máquina,
+  memória é o primeiro recurso que impede subir mais processos.
+- O que limita a medição hoje é o ambiente local, com paradas de vários
+  segundos nas conexões a partir de 5 VUs, e não a aplicação.
 
-**Hipóteses (sem medição em escala):**
+**Hipóteses (dependem de carga sem pausa, não autorizada):**
 
-- **Memória do host antes de CPU ou banco.** 3 instâncias são 3 processos Node,
-  mais o Nginx, o Redis e o k6. Cada instância custa algumas dezenas a centenas
-  de MiB e não foi medida nesta etapa. Nesta máquina, a memória limita antes que
-  a CPU ou o banco cheguem perto dos limites.
-- **Conexões do banco depois da memória.** As 3 instâncias usam até 15 conexões
-  (5 cada), mais o controlador do harness e o coletor. A guarda interrompe acima
-  de 20. Com mais instâncias ou um pool maior, esse orçamento chega antes da CPU
-  do PostgreSQL.
-- **A carga autorizada mede pouco ganho.** O `read.k6.js` faz 1 s de pausa por
-  iteração, então 10 VUs pedem no máximo cerca de 10 req/s. Uma instância
-  provavelmente atende isso sem saturar. A diferença esperada entre 1 e 3
-  instâncias nesse volume é de latência, não de vazão. É provável que fique
-  dentro do ruído.
+- A curva não parou de melhorar porque nunca começou a piorar: 10 req/s fica
+  muito abaixo da capacidade de uma instância. Achar o ponto de saturação exige
+  carga sem a pausa de 1 s.
+- Com mais carga, o candidato mais provável é o catálogo. Ele custa 5 consultas
+  por request e foi o único com máximo de 212 ms com 10 VUs. Os índices da
+  reconciliação ficaram fora desta etapa.
+- Depois vem o orçamento de conexões: com 3 instâncias de 5 conexões, mais o
+  harness, o uso chega a 14 de 20.
 
 ## 7. Limitações
 
-- Máquina compartilhada: a memória livre depende de aplicativos do usuário,
-  que não foram encerrados (H5).
-- Cada rodada foi tentada uma vez, sem loop. Uma recusa na guarda não consome
-  o ticket.
-- Não medido: vazão, latência, erros e oráculos em escala; CPU e memória das
-  instâncias; consultas por request em escala; integridade das escritas em cada
-  configuração; efeito do cache em escala.
-- A stack de observabilidade (até 704 MiB) não foi iniciada, para não tirar
-  memória das rodadas. Os alvos do Prometheus já incluem 8061 a 8063.
-- O dataset `small` terminou íntegro: 30.349 registros e as invariantes da fase
-  4 aprovadas, antes e depois das tentativas. Nada foi escrito.
+- Máquina compartilhada. A primeira tentativa foi bloqueada por memória (0,95
+  a 1,20 GiB livres); a segunda começou com 2,84 GiB livres e nunca desceu de
+  1,98 GiB.
+- 6 de 12 leituras interrompidas pelas paradas do ambiente. Só o patamar de 2
+  VUs tem comparação 1 × 3 completa. As interrompidas não podem ser repetidas
+  sem nova autorização.
+- Cada rodada tem uma só execução: sem repetição, não há medida de ruído.
+- As rodadas de 3 instâncias passam pelo Nginx e as de 1 não; a diferença de
+  caminho entra nos números.
+- O cache (H4) não foi medido.
+- A stack de observabilidade não foi usada. As métricas da 6.2 foram lidas
+  direto do `/metrics` de cada processo, antes e depois de cada rodada.
+- O dataset `small` terminou íntegro: 30.349 registros, invariantes da fase 4
+  aprovadas e fixture `RECOVERED`.
 
-## Para executar as rodadas depois
+## Tickets
 
-Exigem pelo menos 1,25 GiB livres com o PostgreSQL de escala de pé. Os comandos
-estão no [LOAD_TEST_PLAN.md](../../nodejs-backend/docs/LOAD_TEST_PLAN.md), na
-seção da etapa 10.4. Os tickets valem uma vez cada; uma rodada interrompida
-depois de começar exige nova autorização.
+| Grupo | Consumidos | Livres |
+| --- | --- | --- |
+| Leituras H2 (12) | 12: 6 completas, 6 interrompidas | — |
+| Escritas H3 (4) | 4, todas verificadas e recuperadas | — |
+| Cache H4 (2) | — | `10.4-product-3x-cache-off`, `10.4-product-3x-cache-on` |
