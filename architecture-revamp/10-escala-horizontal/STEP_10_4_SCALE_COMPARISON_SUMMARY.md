@@ -21,7 +21,7 @@
   pelo próprio harness, por paradas de vários segundos fora do servidor.
 - As 4 escritas de referência passaram, em cada configuração, com o resultado
   esperado. O dataset terminou íntegro.
-- As 2 rodadas de cache (H4) **não foram executadas** e aguardam decisão
+- As 2 rodadas de cache (H4) **ficaram pendentes por decisão do usuário**
   (seção 5).
 
 ## 2. Tabela 1 × 3 instâncias (leituras, H2)
@@ -116,7 +116,8 @@ e recuperação explícitas.
 `10.4-product-3x-cache-off` e `-cache-on` **não foram executadas**. As duas
 são de 3 instâncias com 10 VUs, combinação em que todas as rodadas falharam
 pelas paradas. Rodá-las agora provavelmente gastaria os dois tickets sem
-resultado. Os tickets continuam livres.
+resultado. Por decisão do usuário em 16/12/2026, ficam pendentes. Os tickets
+continuam livres para quando as paradas de conexão estiverem resolvidas.
 
 Dado medido indiretamente: sem cache, o produto custa 4 consultas SQL por
 request em escala, como a 8.3 mediu em dev. Mas a API já responde em cerca de
