@@ -40,6 +40,19 @@ function assertTestTarget(raw) {
   return raw;
 }
 
+// A write ticket (step 10.4) authorizes one reference checkout by its id,
+// with the read-smoke memory floors and an explicit destination.
+function writeTicket(id, mode, reference) {
+  if (id === undefined) {
+    return undefined;
+  }
+  const ticket = require("./rules.mjs").findTicket(require("./plan.json"), id);
+  if (ticket.kind !== "write" || mode !== "scale" || reference !== true) {
+    throw new Error("Write tickets only authorize scale reference checkouts");
+  }
+  return ticket;
+}
+
 function client(options = {}) {
   const mode = options.mode || "fixture-test";
   if (!["fixture-test", "scale"].includes(mode)) {
@@ -63,6 +76,7 @@ function client(options = {}) {
     mode,
     confirmation: options.confirmation,
     reference: options.reference === true,
+    ticket: writeTicket(options.ticket, mode, options.reference === true),
   });
   return db;
 }
@@ -74,7 +88,8 @@ function context(db) {
 function assertWrite(db) {
   if (
     context(db).reference &&
-    !require("./plan.json").reducedBaseline.enabled
+    !require("./plan.json").reducedBaseline.enabled &&
+    !context(db).ticket
   ) {
     throw new Error(
       "Reference experiments are suspended pending an environment decision",
@@ -100,6 +115,9 @@ function assertWrite(db) {
 
 function policy(db) {
   const plan = require("./plan.json");
+  if (context(db).ticket) {
+    return { ...plan.stopPolicy, ...plan.readSmokeMemory };
+  }
   return context(db).reference
     ? {
         ...plan.stopPolicy,
@@ -116,8 +134,10 @@ function assertReference(db, scenario, operations, reference) {
     return;
   }
   const plan = require("./plan.json");
+  const ticket = context(db).ticket;
   if (
-    !plan.reducedBaseline.enabled ||
+    (!plan.reducedBaseline.enabled && !ticket) ||
+    (ticket && ticket.scenario !== scenario) ||
     !reference ||
     operations !== 2 ||
     !plan.reducedBaseline.writeScenarios.includes(scenario)
@@ -135,7 +155,9 @@ async function claimReference(db, tx, manifest) {
   await tx.$executeRaw`CREATE TABLE IF NOT EXISTS scale_ops.reference_authorizations (
     id text PRIMARY KEY, namespace text NOT NULL UNIQUE, consumed_at timestamptz NOT NULL DEFAULT now()
   )`;
-  const id = `${require("./plan.json").reducedBaseline.id}:${manifest.scenario}`;
+  const id =
+    context(db).ticket?.id ??
+    `${require("./plan.json").reducedBaseline.id}:${manifest.scenario}`;
   const changed =
     await tx.$executeRaw`INSERT INTO scale_ops.reference_authorizations (id,namespace)
     VALUES (${id},${manifest.namespace}) ON CONFLICT (id) DO NOTHING`;
@@ -151,7 +173,7 @@ function descriptor(db) {
     context(db).mode === "scale"
       ? {
           mode: "scale",
-          apiUrl: "http://127.0.0.1:8051",
+          apiUrl: context(db).ticket?.target ?? "http://127.0.0.1:8051",
           container: scale.TARGET.container,
           dataPath: "/var/lib/postgresql/data/pgdata",
           lockKey: 49314301,
@@ -163,7 +185,11 @@ function descriptor(db) {
           dataPath: "/var/lib/postgresql/data",
           lockKey: 5521052,
         };
-  return { ...description, reference: context(db).reference === true };
+  return {
+    ...description,
+    reference: context(db).reference === true,
+    ticket: context(db).ticket?.id,
+  };
 }
 
 function apiEnvironment(db) {

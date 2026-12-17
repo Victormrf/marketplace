@@ -11,6 +11,9 @@ async function main() {
   }
   const modeIndex = values.indexOf("--environment");
   const mode = modeIndex >= 0 ? values.splice(modeIndex, 2)[1] : "fixture-test";
+  const ticketIndex = values.indexOf("--ticket");
+  const ticket =
+    ticketIndex >= 0 ? (values.splice(ticketIndex, 2)[1] ?? "") : undefined;
   const confirmIndex = values.indexOf("--confirm-scale-fixtures");
   const confirmation =
     confirmIndex >= 0 ? values.splice(confirmIndex, 2)[1] : undefined;
@@ -37,7 +40,7 @@ async function main() {
       assertMemory();
     }
   }
-  const db = target.client({ mode, confirmation, reference });
+  const db = target.client({ mode, confirmation, reference, ticket });
   try {
     let result;
     if (operation === "prepare") {

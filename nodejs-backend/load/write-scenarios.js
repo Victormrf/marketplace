@@ -11,7 +11,7 @@ function assertMode(mode, destination, approval, manifest, stage) {
   }
   if (
     mode === "scale" &&
-    destination === "http://127.0.0.1:8051" &&
+    ["http://127.0.0.1:8051", "http://127.0.0.1:8060"].includes(destination) &&
     manifest &&
     (["smoke", "low", "gradual"].includes(stage) ||
       (stage === "reference" &&
