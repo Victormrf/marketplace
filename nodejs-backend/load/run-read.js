@@ -106,7 +106,7 @@ function sourceVersion() {
   };
 }
 
-function k6Environment(scenario, stage) {
+function k6Environment(scenario, stage, target = plan.apiUrl) {
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) => !key.toUpperCase().startsWith("K6_"),
@@ -116,7 +116,7 @@ function k6Environment(scenario, stage) {
     ...inherited,
     SCENARIO: scenario,
     STAGE: stage,
-    API_URL: plan.apiUrl,
+    API_URL: target,
     AUTHORIZE_READ: "marketplace_scale-small",
     SUPERVISED_READ: "verified-local-run",
     K6_NO_USAGE_REPORT: "true",
@@ -227,8 +227,14 @@ async function watch(
 
 async function main() {
   // Fail before connecting to PostgreSQL, starting processes or opening a run lock.
-  const [scenario, variant, stage, endpoint] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const ticketIndex = args.indexOf("--ticket");
+  // A ticket names exactly one authorized round (step 10.4).
+  const ticketId =
+    ticketIndex >= 0 ? (args.splice(ticketIndex, 2)[1] ?? "") : undefined;
+  const [scenario, variant, stage, endpoint] = args;
   if (
+    ticketId === undefined &&
     stage === "reference" &&
     plan.reducedBaseline.executor === "node-http-minimal"
   ) {
@@ -239,15 +245,24 @@ async function main() {
       endpoint,
     });
   }
-  const { selectRun, assertManifest, assertAuthorizedRead, memoryPolicy } =
-    await import("./rules.mjs");
+  const {
+    selectRun,
+    assertManifest,
+    assertAuthorizedRead,
+    memoryPolicy,
+    findTicket,
+  } = await import("./rules.mjs");
   const authorization = assertAuthorizedRead(
     plan,
     scenario,
     variant,
     stage,
     endpoint,
+    ticketId,
   );
+  const ticket =
+    ticketId === undefined ? undefined : findTicket(plan, ticketId);
+  const target = ticket?.target ?? plan.apiUrl;
   if (
     authorization &&
     fs.existsSync(path.join(LOCAL, `${authorization}.consumed.json`))
@@ -256,7 +271,7 @@ async function main() {
       "Read authorization already consumed; new approval required before any HTTP",
     );
   }
-  const policy = memoryPolicy(plan, scenario, stage);
+  const policy = memoryPolicy(plan, scenario, stage, ticket);
   monitor.assertMemory(undefined, policy);
   const limits = selectRun(plan, scenario, stage);
   const manifest = JSON.parse(
@@ -279,6 +294,12 @@ async function main() {
     variant,
     stage,
     endpoint,
+    target,
+    ticket: ticket && {
+      id: ticket.id,
+      configuration: ticket.configuration,
+      cacheFlag: ticket.cacheFlag,
+    },
     tool: { version: tool.version, archiveSha256: tool.archiveSha256 },
     startedAt: new Date().toISOString(),
     machine: machine(),
@@ -331,7 +352,7 @@ async function main() {
             request.sellerIndex === undefined
               ? null
               : manifest.sellers[request.sellerIndex].cookie;
-          const response = await fetch(`${plan.apiUrl}${request.path}`, {
+          const response = await fetch(`${target}${request.path}`, {
             redirect: "error",
             signal: AbortSignal.timeout(10000),
             headers: cookie ? { Cookie: cookie } : {},
@@ -384,7 +405,7 @@ async function main() {
               cwd: __dirname,
               windowsHide: true,
               stdio: ["ignore", "ignore", "ignore"],
-              env: k6Environment(scenario, stage),
+              env: k6Environment(scenario, stage, target),
             },
           );
           record.launchMs = Date.now() - measuredStart;

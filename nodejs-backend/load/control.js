@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { randomBytes } = require("node:crypto");
-const { spawn } = require("node:child_process");
+const { spawn, fork } = require("node:child_process");
 const database = require("../scripts/scale/database");
 const {
   DEFAULT_URL,
@@ -67,7 +67,7 @@ async function preflight(db, policy) {
   return { ...control, storageSnapshot };
 }
 
-async function prepareReadManifest(db, control) {
+async function prepareReadManifest(db, control, target = plan.apiUrl) {
   const discovered = await db.$transaction(async (tx) => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     const products = await tx.$queryRaw`
@@ -91,7 +91,7 @@ async function prepareReadManifest(db, control) {
 
   const sellers = [];
   for (const seller of discovered.sellers) {
-    const response = await fetch(`${plan.apiUrl}/users/login`, {
+    const response = await fetch(`${target}/users/login`, {
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(10000),
@@ -108,7 +108,7 @@ async function prepareReadManifest(db, control) {
       throw new Error("Scale session preparation failed; no automatic retry");
     }
     const cookie = `token=${match[1]}`;
-    const identity = await fetch(`${plan.apiUrl}/users/me`, {
+    const identity = await fetch(`${target}/users/me`, {
       headers: { Cookie: cookie },
       signal: AbortSignal.timeout(10000),
       redirect: "error",
@@ -121,7 +121,7 @@ async function prepareReadManifest(db, control) {
   }
 
   const manifest = {
-    apiUrl: plan.apiUrl,
+    apiUrl: target,
     database: "marketplace_scale",
     profile: "small",
     runId: control.run_id,
@@ -144,14 +144,13 @@ async function prepareReadManifest(db, control) {
   );
 }
 
-function serve() {
+function scaleApiEnvironment() {
   const entry = path.join(BACKEND, "dist/server.js");
   if (!fs.existsSync(entry)) {
     throw new Error("Compiled backend missing; execute npm run build first");
   }
-  const env = {
+  return {
     ...process.env,
-    PORT: "8051",
     NODE_ENV: "production",
     PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true",
     DATABASE_URL: `${assertTarget(process.env.SCALE_DATABASE_URL || DEFAULT_URL)}?connection_limit=5&pool_timeout=10`,
@@ -160,6 +159,10 @@ function serve() {
     CLOUDINARY_API_KEY: "scale-disabled",
     CLOUDINARY_API_SECRET: "scale-disabled",
   };
+}
+
+function serve() {
+  const env = { ...scaleApiEnvironment(), PORT: "8051" };
   const child = spawn(
     process.execPath,
     [path.join(__dirname, "api-entry.js")],
@@ -224,6 +227,130 @@ function serve() {
   );
 }
 
+// Sums the process metrics of the API instances, read from their own
+// /metrics on loopback (not through Nginx), as one telemetry record.
+function parseProcessMetrics(text) {
+  const value = (name) => {
+    const match = new RegExp(`^marketplace_${name} ([0-9.e+-]+)$`, "m").exec(
+      text,
+    );
+    return match ? Number(match[1]) : NaN;
+  };
+  const sample = {
+    cpuMs: value("process_cpu_seconds_total") * 1000,
+    workingSetBytes: value("process_resident_memory_bytes"),
+    heapUsedBytes: value("nodejs_heap_size_used_bytes"),
+    startedAtSeconds: value("process_start_time_seconds"),
+  };
+  if (Object.values(sample).some((item) => !Number.isFinite(item))) {
+    throw new Error("Instance process metrics unavailable");
+  }
+  return sample;
+}
+
+function aggregateInstances(identity, samples, at = Date.now()) {
+  return {
+    pid: identity.pid,
+    startedAt: identity.startedAt,
+    at,
+    cpuMs: samples.reduce((sum, item) => sum + item.cpuMs, 0),
+    workingSetBytes: samples.reduce(
+      (sum, item) => sum + item.workingSetBytes,
+      0,
+    ),
+    heapUsedBytes: samples.reduce((sum, item) => sum + item.heapUsedBytes, 0),
+    instances: samples.map((item) => ({
+      port: item.port,
+      cpuMs: item.cpuMs,
+      workingSetBytes: item.workingSetBytes,
+    })),
+  };
+}
+
+// Three API instances on 8061-8063 for the local Nginx on 8060 (step 10.4).
+// Same scale environment and confirmations as serve; METRICS_ENABLED is
+// required so the harness can sample each instance's CPU and memory.
+function instances() {
+  const env = { ...scaleApiEnvironment(), METRICS_ENABLED: "true" };
+  delete env.PORT;
+  const identity = {
+    pid: process.pid,
+    startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
+  };
+  const directory = path.join(__dirname, ".local");
+  const ports = [8061, 8062, 8063];
+  const child = fork(
+    path.join(BACKEND, "scripts/api-instances.js"),
+    ["--count", "3"],
+    { cwd: BACKEND, env, stdio: "inherit", windowsHide: true },
+  );
+  let timer;
+  let starts;
+  const stop = () => child.send({ type: "stop" });
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  // A slow or failed read skips one sample; the collector's freshness check
+  // (4 s) still interrupts a round whose telemetry stops. Only a restarted
+  // instance stops the group.
+  const poll = async () => {
+    let samples;
+    try {
+      samples = [];
+      for (const port of ports) {
+        const response = await fetch(`http://127.0.0.1:${port}/metrics`, {
+          redirect: "error",
+          signal: AbortSignal.timeout(2000),
+        });
+        if (response.status !== 200) {
+          throw new Error("Instance metrics unavailable");
+        }
+        samples.push({ port, ...parseProcessMetrics(await response.text()) });
+      }
+    } catch (error) {
+      console.error(`Instance metrics sample skipped: ${error.message}`);
+      timer = setTimeout(poll, 1000);
+      return;
+    }
+    const current = samples.map((item) => item.startedAtSeconds);
+    starts ??= current;
+    // A restarted instance is another process: stop publishing telemetry,
+    // so the collector sees stale data and interrupts the round.
+    if (current.some((value, index) => value !== starts[index])) {
+      console.error("An API instance restarted; telemetry stopped");
+      process.exitCode = 1;
+      stop();
+      return;
+    }
+    const temporary = path.join(directory, "api-metrics.tmp");
+    fs.writeFileSync(
+      temporary,
+      JSON.stringify(aggregateInstances(identity, samples)),
+    );
+    fs.renameSync(temporary, path.join(directory, "api-metrics.json"));
+    timer = setTimeout(poll, 1000);
+  };
+  child.on("message", (message) => {
+    if (message?.type !== "ready") {
+      return;
+    }
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(
+      path.join(directory, "api-process.json"),
+      JSON.stringify({ ...identity, instances: ports }),
+    );
+    void poll();
+    console.log(
+      "Three API instances ready on 8061-8063 behind http://127.0.0.1:8060; process metrics sampled every second.",
+    );
+  });
+  child.on("exit", (code) => {
+    clearTimeout(timer);
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    process.exitCode ||= code ?? 1;
+  });
+}
+
 async function main() {
   const operation = process.argv[2] || "plan";
   if (operation === "plan") {
@@ -237,13 +364,17 @@ async function main() {
     return;
   }
   if (
-    !["serve", "sessions"].includes(operation) ||
+    !["serve", "sessions", "instances"].includes(operation) ||
     process.argv[3] !== "--confirm-scale"
   ) {
     throw new Error(
-      "Use plan, or serve/sessions --confirm-scale only during 5.2",
+      "Use plan, or serve/instances/sessions --confirm-scale with an explicit authorization",
     );
   }
+  const targetIndex = process.argv.indexOf("--target");
+  const { assertApiUrl } = await import("./rules.mjs");
+  const target =
+    targetIndex >= 0 ? assertApiUrl(process.argv[targetIndex + 1]) : undefined;
   assertTarget(process.env.SCALE_DATABASE_URL || DEFAULT_URL);
   const { memoryPolicy } = await import("./rules.mjs");
   const policy = process.argv.includes("--reference")
@@ -256,13 +387,16 @@ async function main() {
   try {
     const control = await preflight(db, policy);
     if (operation === "sessions") {
-      await prepareReadManifest(db, control);
+      await prepareReadManifest(db, control, target);
     }
   } finally {
     await db.$disconnect();
   }
   if (operation === "serve") {
     serve();
+  }
+  if (operation === "instances") {
+    instances();
   }
 }
 
@@ -273,4 +407,10 @@ if (require.main === module) {
   });
 }
 
-module.exports = { assertBaseline, machine, preflight };
+module.exports = {
+  assertBaseline,
+  machine,
+  preflight,
+  parseProcessMetrics,
+  aggregateInstances,
+};

@@ -5,6 +5,22 @@
 - A sessão principal do Claude Code atua como orquestradora do revamp: decide, revisa e emite os handoffs. Agentes de código executam um handoff aprovado por vez.
 - Handoffs são entregues no chat, prontos para colar no agente. Nunca salve handoffs como arquivo no repositório.
 - Decisões de arquitetura, novas dependências ou containers e a marcação `[x]` no roteiro (`architecture-revamp/ARCHITECTURE_REVAMP_ROADMAP.md`) ficam com o orquestrador e o usuário.
+- O roteiro é a fonte da verdade do estado do revamp. Antes de gerar um handoff, confira que o `main` local está igual ao `origin/main` e que a etapa anterior já foi mergeada.
+- Handoffs em português, com: papel do agente, branch própria criada a partir do `main` atualizado, decisões numeradas que o agente não reabre, limite de escopo (permitido e proibido), testes obrigatórios e critério de conclusão. Decisões que dependem do usuário (carga, dependências, containers, autorizações) são perguntadas antes de o handoff ser emitido.
+
+## Revisão de uma etapa entregue pelo agente
+
+1. Confirme a branch, a base (deve partir do `main` atualizado), os commits e que nada foi enviado ao `origin`.
+2. Compare o diff com o limite de escopo do handoff; mudança fora dele precisa de justificativa medida.
+3. Rode `npx tsc --noEmit` e `npm run build`, e confirme que o `dist` gerado é idêntico ao commitado.
+4. Rode os testes unitários da etapa e as regressões. Com o Docker ligado, reproduza também as integrações, subindo só o necessário e restaurando o estado dos containers ao final.
+5. No parecer, separe o que foi reproduzido pelo orquestrador do que foi apenas reportado pelo agente. Rodadas de carga não são repetidas sem nova autorização.
+6. Registre a etapa no roteiro, na própria branch do agente, só depois da aprovação do usuário.
+
+## Pull requests
+
+- O usuário faz o push e abre os PRs. O orquestrador nunca faz push nem abre PR.
+- Para cada PR, o orquestrador oferece um resumo de até 5 bullets, em inglês.
 
 ## Relatório de commits ao fim de cada step
 

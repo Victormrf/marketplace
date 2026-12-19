@@ -348,6 +348,10 @@ async function prepare(db, scenario, participants, hooks = {}) {
     }
     const manifest = planFixture(scenario, participants, reference);
     manifest.environment = target.descriptor(db).mode;
+    if (target.descriptor(db).ticket) {
+      // Binds run and recovery to the ticket that prepared the fixture.
+      manifest.ticket = target.descriptor(db).ticket;
+    }
     manifest.baselineInvariants = invariants.checked;
     const baseline = await fingerprint(db);
     await db.$transaction(async (tx) => {

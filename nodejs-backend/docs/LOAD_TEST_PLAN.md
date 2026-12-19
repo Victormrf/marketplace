@@ -1,5 +1,88 @@
 # Referência exploratória mínima — etapa 5.2
 
+## Etapa 10.4 — comparação 1 × 3 instâncias (16/12/2026)
+
+**Estado:** 16 dos 18 tickets foram consumidos: 6 leituras completas, 6
+leituras interrompidas por paradas de conexão do ambiente e as 4 escritas
+verificadas. Os dois tickets de cache (`10.4-product-3x-cache-off` e `-on`)
+continuam livres. Uma primeira tentativa tinha parado na guarda de memória.
+Resultado em
+[STEP_10_4_SCALE_COMPARISON_SUMMARY.md](../../architecture-revamp/10-escala-horizontal/STEP_10_4_SCALE_COMPARISON_SUMMARY.md).
+
+### Mudanças no harness
+
+- **Ticket por ID.** `currentAuthorization.tickets` lista uma autorização por
+  rodada.
+  - Leituras: `load:read -- CENÁRIO VARIANTE ESTÁGIO --ticket ID`.
+  - Escritas: `load:fixture -- ... --reference --ticket ID`.
+  - Cenário, variante e estágio precisam coincidir com o ticket, que também
+    define o destino e os pisos de memória da leitura smoke (início 1,25 GiB,
+    interrupção abaixo de 1 GiB).
+  - Sem `--ticket`, tudo funciona como antes.
+  - Os IDs da 5.2 nunca valem como ticket.
+  - Leituras consumidas ficam em `load/.local/<id>.consumed.json`; escritas, em
+    `scale_ops.reference_authorizations`, com o ID do ticket.
+- **Estágios de comparação.** `comparisonStages` define `scale-2vu`,
+  `scale-5vu` e `scale-10vu`, com 45 iterações por VU, 1 s de pausa e no
+  máximo 60 s. Só um ticket os alcança; os estágios da 5.1 não mudaram.
+- **Destino Nginx.** `http://127.0.0.1:8060` entrou ao lado de 8051 para k6,
+  manifesto de sessões e transporte de escrita. `load:instances --confirm-scale`
+  faz a mesma pré-verificação de banco e ambiente do `load:api`. Depois sobe as
+  3 instâncias (`scripts/api-instances.js`) em `marketplace_scale`, com
+  `connection_limit=5` cada, opt-in do simulador e `METRICS_ENABLED=true`. A
+  cada segundo, soma CPU e memória das três, lidas do `/metrics` de cada uma em
+  loopback; uma instância que reinicia interrompe a telemetria. Com esse
+  destino, o executor de escrita usa as instâncias em vez de subir a própria
+  API.
+
+### Sequência das rodadas (uma vez cada)
+
+Antes de cada configuração: `npm.cmd run build`, PostgreSQL de escala de pé e
+pelo menos 1,25 GiB livres.
+
+```powershell
+# 1 instância: terminal próprio
+$env:METRICS_ENABLED='true'; npm.cmd run load:api -- --confirm-scale --read-smoke
+```
+
+```powershell
+npm.cmd run load:sessions -- --confirm-scale --read-smoke
+```
+
+```powershell
+npm.cmd run load:read -- product popular-one scale-2vu --ticket 10.4-product-1x-2vu
+```
+
+Repetir a leitura para `scale-5vu` e `scale-10vu`, e depois para
+`catalog all`, cada uma com o seu ticket. Para as escritas, parar o `load:api`
+(o executor sobe a própria API em 8051) e, para cada cenário:
+
+```powershell
+npm.cmd run load:fixture -- prepare checkout-shared 2 --reference --environment scale --confirm-scale-fixtures marketplace_scale@127.0.0.1:5435:fixtures --ticket 10.4-checkout-shared-1x
+```
+
+```powershell
+npm.cmd run load:fixture -- run reference NAMESPACE:checkout-shared:reference --reference --environment scale --confirm-scale-fixtures marketplace_scale@127.0.0.1:5435:fixtures --ticket 10.4-checkout-shared-1x
+```
+
+```powershell
+npm.cmd run load:fixture -- reconcile --environment scale --confirm-scale-fixtures marketplace_scale@127.0.0.1:5435:fixtures
+```
+
+```powershell
+npm.cmd run load:fixture -- recover API_AND_RUNNER_STOPPED --reference --environment scale --confirm-scale-fixtures marketplace_scale@127.0.0.1:5435:fixtures --ticket 10.4-checkout-shared-1x
+```
+
+Para 3 instâncias: subir o Nginx (`docker compose -f docker-compose.api-lb.yml
+up -d`, na raiz) e, em terminal próprio,
+`npm.cmd run load:instances -- --confirm-scale --read-smoke`. As sessões usam
+`--target http://127.0.0.1:8060`, e as rodadas usam os tickets `-3x-`. Para
+recuperar uma escrita, parar as instâncias e religá-las antes do próximo
+experimento. As rodadas de cache (`10.4-product-3x-cache-off` e `-on`, 10 VUs)
+precisam do Redis do cache de pé, com `CACHE_REDIS_URL` e
+`PRODUCT_DETAIL_CACHE_ENABLED` iguais a `false` e depois `true`, religando as
+instâncias entre as duas.
+
 ## Estado vigente após execução em 26/10/2026
 
 **Quatro experimentos concluídos em escala, uma execução por experimento**, com recuperação explícita após cada escrita, 30.349 registros históricos preservados e 18 invariantes aprovadas. Resultados em `LOAD_BASELINE_REPORT.md`; próxima etapa 5.3. O bloqueio de memória descrito no histórico abaixo foi superado por autorização direta e nova disponibilidade de recursos.

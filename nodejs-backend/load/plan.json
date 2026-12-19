@@ -21,6 +21,199 @@
         "stage": "reference",
         "endpoint": "/dashboard/seller/summary"
       }
+    ],
+    "ticketsGrantedBy": "Step 10.4 handoff H1-H5 (2026-12-16): each ticket authorizes exactly one round; read-smoke memory floors; no repeat without a new approval",
+    "tickets": [
+      {
+        "id": "10.4-product-1x-2vu",
+        "kind": "read",
+        "scenario": "product",
+        "variant": "popular-one",
+        "stage": "scale-2vu",
+        "target": "http://127.0.0.1:8051",
+        "configuration": "1x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-product-1x-5vu",
+        "kind": "read",
+        "scenario": "product",
+        "variant": "popular-one",
+        "stage": "scale-5vu",
+        "target": "http://127.0.0.1:8051",
+        "configuration": "1x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-product-1x-10vu",
+        "kind": "read",
+        "scenario": "product",
+        "variant": "popular-one",
+        "stage": "scale-10vu",
+        "target": "http://127.0.0.1:8051",
+        "configuration": "1x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-catalog-1x-2vu",
+        "kind": "read",
+        "scenario": "catalog",
+        "variant": "all",
+        "stage": "scale-2vu",
+        "target": "http://127.0.0.1:8051",
+        "configuration": "1x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-catalog-1x-5vu",
+        "kind": "read",
+        "scenario": "catalog",
+        "variant": "all",
+        "stage": "scale-5vu",
+        "target": "http://127.0.0.1:8051",
+        "configuration": "1x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-catalog-1x-10vu",
+        "kind": "read",
+        "scenario": "catalog",
+        "variant": "all",
+        "stage": "scale-10vu",
+        "target": "http://127.0.0.1:8051",
+        "configuration": "1x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-product-3x-2vu",
+        "kind": "read",
+        "scenario": "product",
+        "variant": "popular-one",
+        "stage": "scale-2vu",
+        "target": "http://127.0.0.1:8060",
+        "configuration": "3x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-product-3x-5vu",
+        "kind": "read",
+        "scenario": "product",
+        "variant": "popular-one",
+        "stage": "scale-5vu",
+        "target": "http://127.0.0.1:8060",
+        "configuration": "3x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-product-3x-10vu",
+        "kind": "read",
+        "scenario": "product",
+        "variant": "popular-one",
+        "stage": "scale-10vu",
+        "target": "http://127.0.0.1:8060",
+        "configuration": "3x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-catalog-3x-2vu",
+        "kind": "read",
+        "scenario": "catalog",
+        "variant": "all",
+        "stage": "scale-2vu",
+        "target": "http://127.0.0.1:8060",
+        "configuration": "3x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-catalog-3x-5vu",
+        "kind": "read",
+        "scenario": "catalog",
+        "variant": "all",
+        "stage": "scale-5vu",
+        "target": "http://127.0.0.1:8060",
+        "configuration": "3x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-catalog-3x-10vu",
+        "kind": "read",
+        "scenario": "catalog",
+        "variant": "all",
+        "stage": "scale-10vu",
+        "target": "http://127.0.0.1:8060",
+        "configuration": "3x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-product-3x-cache-off",
+        "kind": "read",
+        "scenario": "product",
+        "variant": "popular-one",
+        "stage": "scale-10vu",
+        "target": "http://127.0.0.1:8060",
+        "configuration": "3x",
+        "cacheFlag": "off",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-product-3x-cache-on",
+        "kind": "read",
+        "scenario": "product",
+        "variant": "popular-one",
+        "stage": "scale-10vu",
+        "target": "http://127.0.0.1:8060",
+        "configuration": "3x",
+        "cacheFlag": "on",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-checkout-shared-1x",
+        "kind": "write",
+        "scenario": "checkout-shared",
+        "stage": "reference",
+        "target": "http://127.0.0.1:8051",
+        "configuration": "1x",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-idempotency-1x",
+        "kind": "write",
+        "scenario": "idempotency",
+        "stage": "reference",
+        "target": "http://127.0.0.1:8051",
+        "configuration": "1x",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-checkout-shared-3x",
+        "kind": "write",
+        "scenario": "checkout-shared",
+        "stage": "reference",
+        "target": "http://127.0.0.1:8060",
+        "configuration": "3x",
+        "memory": "readSmoke"
+      },
+      {
+        "id": "10.4-idempotency-3x",
+        "kind": "write",
+        "scenario": "idempotency",
+        "stage": "reference",
+        "target": "http://127.0.0.1:8060",
+        "configuration": "3x",
+        "memory": "readSmoke"
+      }
     ]
   },
   "reducedBaseline": {
@@ -42,6 +235,11 @@
     "smoke": { "vus": 1, "operations": 5, "maxDurationSeconds": 30 },
     "low": { "vus": 2, "operations": 40, "maxDurationSeconds": 90 },
     "gradual": { "vus": 5, "operations": 100, "maxDurationSeconds": 180 }
+  },
+  "comparisonStages": {
+    "scale-2vu": { "vus": 2, "operations": 90, "maxDurationSeconds": 60 },
+    "scale-5vu": { "vus": 5, "operations": 225, "maxDurationSeconds": 60 },
+    "scale-10vu": { "vus": 10, "operations": 450, "maxDurationSeconds": 60 }
   },
   "writeStages": {
     "smoke": { "vus": 1, "operations": 2, "maxDurationSeconds": 30 },

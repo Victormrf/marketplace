@@ -15,11 +15,14 @@ const plan = require("./plan.json");
 const LOCAL = path.join(__dirname, ".local");
 const RESULTS = path.join(__dirname, "results");
 
-function limitsFor(stage, manifest, approval, mode) {
+function limitsFor(stage, manifest, approval, mode, descriptor = {}) {
+  if (descriptor.ticket !== manifest.ticket) {
+    throw new Error("The fixture was prepared under another write ticket");
+  }
   const reference =
     stage === "reference" &&
     manifest.reference &&
-    plan.reducedBaseline.enabled &&
+    (plan.reducedBaseline.enabled || Boolean(descriptor.ticket)) &&
     plan.reducedBaseline.writeScenarios.includes(manifest.scenario);
   if (mode === "scale" && !plan.fixtures.writesEnabled && !reference) {
     throw new Error(
@@ -35,7 +38,9 @@ function limitsFor(stage, manifest, approval, mode) {
     );
   }
   const destination =
-    mode === "scale" ? "http://127.0.0.1:8051" : "http://127.0.0.1:8052";
+    mode === "scale"
+      ? (descriptor.apiUrl ?? "http://127.0.0.1:8051")
+      : "http://127.0.0.1:8052";
   scripts.assertMode(mode, destination, approval, manifest, stage);
   return limits;
 }
@@ -59,7 +64,11 @@ function transportFor(
   fetcher = fetch,
 ) {
   if (
-    !["http://127.0.0.1:8051", "http://127.0.0.1:8052"].includes(destination)
+    ![
+      "http://127.0.0.1:8051",
+      "http://127.0.0.1:8052",
+      "http://127.0.0.1:8060",
+    ].includes(destination)
   ) {
     throw new Error("Write HTTP destination is not allowed");
   }
@@ -231,6 +240,22 @@ async function startApi(db) {
   }
 }
 
+// With the Nginx destination the API instances are already running
+// (load:instances); the executor only reads their identity and telemetry.
+function attachInstances() {
+  const identity = JSON.parse(
+    fs.readFileSync(path.join(LOCAL, "api-process.json")),
+  );
+  if (!Array.isArray(identity.instances) || identity.instances.length !== 3) {
+    throw new Error("API instances behind Nginx are not running");
+  }
+  return {
+    identity: { pid: identity.pid, startedAt: identity.startedAt },
+    metricsFile: path.join(LOCAL, "api-metrics.json"),
+    close: async () => {},
+  };
+}
+
 async function sessionsFor(manifest, destination) {
   const sessions = new Map();
   for (const [index, customer] of manifest.customers.entries()) {
@@ -279,7 +304,13 @@ async function execute(
   }
   const descriptor = target.descriptor(db);
   const policy = target.policy(db);
-  const limits = limitsFor(stage, control.manifest, approval, descriptor.mode);
+  const limits = limitsFor(
+    stage,
+    control.manifest,
+    approval,
+    descriptor.mode,
+    descriptor,
+  );
   const report = {
     id: `write-${randomUUID()}`,
     namespace: control.namespace,
@@ -303,7 +334,10 @@ async function execute(
   try {
     await fixtures.reconcile(db);
     await target.guardStorage(db);
-    api = await startApi(db);
+    api =
+      descriptor.apiUrl === "http://127.0.0.1:8060"
+        ? attachInstances()
+        : await startApi(db);
     if (descriptor.reference) {
       report.memoryPhases = require("./minimal").recordMemory(
         descriptor.mode,

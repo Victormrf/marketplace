@@ -1,7 +1,10 @@
 export function selectRun(plan, scenario, stage) {
   const entry = plan.scenarios[scenario];
+  // comparisonStages (step 10.4) are only reachable through a read ticket.
   const limits =
-    stage === "reference" ? plan.reducedBaseline.read : plan.stages[stage];
+    stage === "reference"
+      ? plan.reducedBaseline.read
+      : (plan.stages[stage] ?? plan.comparisonStages?.[stage]);
 
   if (!entry || !limits) {
     throw new Error("Unknown scenario or stage");
@@ -20,8 +23,59 @@ export function selectRun(plan, scenario, stage) {
   };
 }
 
-export function assertAuthorizedRead(plan, scenario, variant, stage, endpoint) {
+// Accepted load destinations: the dedicated harness API and, since step 10.4,
+// the local Nginx in front of the API instances (docker-compose.api-lb.yml).
+export const LOAD_TARGETS = ["http://127.0.0.1:8051", "http://127.0.0.1:8060"];
+
+/**
+ * Returns the named ticket from currentAuthorization.tickets (step 10.4).
+ * A ticket authorizes exactly one round; its consumed marker is checked by
+ * the runner. The ids of the 5.2 single reads can never be used as tickets.
+ */
+export function findTicket(plan, id) {
+  if (typeof id !== "string" || !/^[a-zA-Z0-9.-]+$/.test(id)) {
+    throw new Error("Invalid authorization ticket identifier");
+  }
   const allowed = plan.currentAuthorization;
+  const reserved = (allowed?.singleReads ?? []).some((item) => item.id === id);
+  const matches = (allowed?.tickets ?? []).filter((item) => item.id === id);
+  if (reserved || matches.length !== 1) {
+    throw new Error("Unknown authorization ticket; new approval required");
+  }
+  const [ticket] = matches;
+  if (
+    !["read", "write"].includes(ticket.kind) ||
+    ticket.memory !== "readSmoke"
+  ) {
+    throw new Error("Authorization ticket is incomplete");
+  }
+  assertApiUrl(ticket.target);
+  return ticket;
+}
+
+export function assertAuthorizedRead(
+  plan,
+  scenario,
+  variant,
+  stage,
+  endpoint,
+  ticketId,
+) {
+  const allowed = plan.currentAuthorization;
+  if (ticketId !== undefined) {
+    const ticket = findTicket(plan, ticketId);
+    if (
+      allowed.automaticAdvance !== false ||
+      ticket.kind !== "read" ||
+      ticket.scenario !== scenario ||
+      ticket.variant !== variant ||
+      ticket.stage !== stage ||
+      ticket.endpoint !== endpoint
+    ) {
+      throw new Error("Authorization ticket does not match this round");
+    }
+    return ticket.id;
+  }
   const single = allowed?.singleReads?.find(
     (item) =>
       item.scenario === scenario &&
@@ -52,15 +106,18 @@ export function assertAuthorizedRead(plan, scenario, variant, stage, endpoint) {
 }
 
 export function assertApiUrl(value) {
-  if (value !== "http://127.0.0.1:8051") {
+  if (!LOAD_TARGETS.includes(value)) {
     throw new Error(
-      "Only the dedicated native load API on 127.0.0.1:8051 is allowed",
+      "Only the dedicated load API on 127.0.0.1:8051 or the local Nginx on 127.0.0.1:8060 is allowed",
     );
   }
   return value;
 }
 
-export function memoryPolicy(plan, scenario, stage) {
+export function memoryPolicy(plan, scenario, stage, ticket) {
+  if (ticket?.memory === "readSmoke") {
+    return { ...plan.stopPolicy, ...plan.readSmokeMemory };
+  }
   if (
     stage === "reference" &&
     plan.reducedBaseline.enabled &&
