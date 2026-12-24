@@ -1,3 +1,5 @@
+// First import: loads .env and validates the environment before any other module reads it.
+import "./config/bootstrap";
 import { catalogTracing, stopTracing } from "./observability/tracing";
 import express from "express";
 import type { Server } from "node:http";
@@ -31,40 +33,18 @@ import {
 
 import { liveness, readiness, checkDatabase } from "./observability/health";
 import { instanceId, trustProxyHops } from "./config/instance";
+import { shutdownTimeoutMs } from "./config/shutdown";
 import { createRateLimitRuntime } from "./middlewares/rateLimit";
-import { ValidationError } from "./utils/customErrors";
 
-export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 15_000;
+export {
+  DEFAULT_SHUTDOWN_TIMEOUT_MS,
+  shutdownTimeoutMs,
+} from "./config/shutdown";
 /** Exit code when in-flight requests outlived SHUTDOWN_TIMEOUT_MS. */
 export const SHUTDOWN_TIMEOUT_EXIT_CODE = 3;
 const RESOURCE_CLOSE_TIMEOUT_MS = 5_000;
 /** After the deadline the stuck requests are abandoned: close resources quickly. */
 const RESOURCE_CLOSE_AFTER_TIMEOUT_MS = 1_000;
-
-/**
- * SHUTDOWN_TIMEOUT_MS: how long a stopping instance waits for in-flight
- * requests. The default (15 s) is above the 9.6 s worst case of a request
- * that calls a provider.
- */
-export function shutdownTimeoutMs(
-  env: NodeJS.ProcessEnv = process.env,
-): number {
-  const raw = env.SHUTDOWN_TIMEOUT_MS;
-
-  if (raw === undefined || raw.trim() === "") {
-    return DEFAULT_SHUTDOWN_TIMEOUT_MS;
-  }
-
-  const value = Number(raw);
-
-  if (!/^\d+$/.test(raw.trim()) || value < 1_000 || value > 120_000) {
-    throw new ValidationError(
-      "SHUTDOWN_TIMEOUT_MS must be an integer between 1000 and 120000",
-    );
-  }
-
-  return value;
-}
 
 /**
  * Stops accepting connections and waits for the open ones to finish, up to

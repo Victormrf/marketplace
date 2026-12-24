@@ -16,8 +16,7 @@ var __asyncValues = (this && this.__asyncValues) || function (o) {
     function settle(resolve, reject, d, v) { Promise.resolve(v).then(function(v) { resolve({ value: v, done: d }); }, reject); }
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DeliveryTerminalError = exports.DeliveryRetryableError = exports.DELIVERY_FAILURE_CODES = exports.DELIVERY_JOB_OPTIONS = exports.DELIVERY_JOB = exports.DELIVERY_QUEUE = void 0;
-exports.deliveryQueueConfig = deliveryQueueConfig;
+exports.DeliveryTerminalError = exports.DeliveryRetryableError = exports.DELIVERY_FAILURE_CODES = exports.DELIVERY_JOB_OPTIONS = exports.DELIVERY_JOB = exports.DELIVERY_QUEUE = exports.deliveryQueueConfig = void 0;
 exports.classifyDeliveryFailure = classifyDeliveryFailure;
 exports.createDeliveryQueue = createDeliveryQueue;
 exports.publishDeliveryJobs = publishDeliveryJobs;
@@ -32,6 +31,8 @@ const deliveryProgression_1 = require("./deliveryProgression");
 const deliveryProgression_2 = require("../types/deliveryProgression");
 const customErrors_1 = require("../utils/customErrors");
 const logger_1 = require("../utils/logger");
+var deliveryQueueConfig_1 = require("../config/deliveryQueueConfig");
+Object.defineProperty(exports, "deliveryQueueConfig", { enumerable: true, get: function () { return deliveryQueueConfig_1.deliveryQueueConfig; } });
 exports.DELIVERY_QUEUE = "delivery-progression";
 exports.DELIVERY_JOB = "advance-delivery-v1";
 exports.DELIVERY_JOB_OPTIONS = {
@@ -41,47 +42,6 @@ exports.DELIVERY_JOB_OPTIONS = {
     removeOnFail: { age: 604800, count: 500 },
     stackTraceLimit: 1,
 };
-function deliveryQueueConfig(env = process.env) {
-    var _a, _b, _c;
-    let url;
-    try {
-        url = new URL((_a = env.DELIVERY_REDIS_URL) !== null && _a !== void 0 ? _a : "");
-    }
-    catch (_d) {
-        throw new customErrors_1.ValidationError("DELIVERY_REDIS_URL is required");
-    }
-    const db = url.pathname === "/" || url.pathname === ""
-        ? 0
-        : Number(url.pathname.slice(1));
-    const concurrency = Number((_b = env.DELIVERY_WORKER_CONCURRENCY) !== null && _b !== void 0 ? _b : "1");
-    const prefix = (_c = env.DELIVERY_QUEUE_PREFIX) !== null && _c !== void 0 ? _c : "marketplace-delivery";
-    if (!["redis:", "rediss:"].includes(url.protocol) ||
-        !url.hostname ||
-        url.search ||
-        url.hash ||
-        !Number.isInteger(db) ||
-        db < 0 ||
-        db > 15 ||
-        !Number.isInteger(concurrency) ||
-        concurrency < 1 ||
-        concurrency > 4 ||
-        !/^[a-z0-9-]{1,80}$/.test(prefix)) {
-        throw new customErrors_1.ValidationError("Invalid delivery queue configuration");
-    }
-    return {
-        prefix,
-        concurrency,
-        connection: {
-            host: url.hostname,
-            port: Number(url.port || 6379),
-            db,
-            username: url.username ? decodeURIComponent(url.username) : undefined,
-            password: url.password ? decodeURIComponent(url.password) : undefined,
-            tls: url.protocol === "rediss:" ? {} : undefined,
-            connectTimeout: 3000,
-        },
-    };
-}
 exports.DELIVERY_FAILURE_CODES = [
     "INVALID_DELIVERY_JOB",
     "DATABASE_UNAVAILABLE",

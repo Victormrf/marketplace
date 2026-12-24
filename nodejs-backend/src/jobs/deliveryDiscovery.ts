@@ -9,9 +9,12 @@ import {
 } from "./deliveryQueue";
 import type { DeliveryQueueConfig } from "./deliveryQueue";
 import { publishDeliveryJobs } from "./deliveryQueue";
+import { discoveryInterval } from "../config/deliveryQueueConfig";
 import { ValidationError } from "../utils/customErrors";
 import { logger } from "../utils/logger";
 import type { Logger } from "../utils/logger";
+
+export { discoveryInterval };
 
 export const DISCOVERY_QUEUE = "delivery-discovery";
 export const DISCOVERY_JOB = "discover-deliveries-v1";
@@ -31,18 +34,6 @@ export function parseDiscoveryJob(value: unknown): DeliveryDiscoveryJob {
     throw new ValidationError("Invalid discovery job");
   }
   return { version: 1 };
-}
-
-export function discoveryInterval(env: NodeJS.ProcessEnv = process.env) {
-  const interval = Number(env.DELIVERY_DISCOVERY_INTERVAL_MS ?? "300000");
-  if (
-    !Number.isSafeInteger(interval) ||
-    interval < 60000 ||
-    interval > 86400000
-  ) {
-    throw new ValidationError("Discovery interval must be 60000–86400000 ms");
-  }
-  return interval;
 }
 
 export function createDiscoveryQueue(

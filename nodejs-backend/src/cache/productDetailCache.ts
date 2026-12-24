@@ -1,6 +1,10 @@
 import Redis from "ioredis";
-import type { RedisOptions } from "ioredis";
 import { ProductCategory } from "@prisma/client";
+import {
+  CACHE_COMMAND_TIMEOUT_MS,
+  productDetailCacheConfig,
+} from "../config/productDetailCacheConfig";
+import type { ProductDetailCacheConfig } from "../config/productDetailCacheConfig";
 import { metrics as defaultMetrics } from "../observability/metrics";
 import type {
   CacheInvalidationReason,
@@ -9,22 +13,26 @@ import type {
   Metrics,
 } from "../observability/metrics";
 import type { ProductShowcase } from "../types/product";
-import { ValidationError } from "../utils/customErrors";
 import { logger as defaultLogger } from "../utils/logger";
 import type { Logger } from "../utils/logger";
+
+export {
+  CACHE_COMMAND_TIMEOUT_MS,
+  CACHE_MAX_RECONNECT_DELAY_MS,
+  CACHE_RECONNECT_BASE_DELAY_MS,
+  DEFAULT_CACHE_KEY_PREFIX,
+  cacheReconnectDelayMs,
+  productDetailCacheConfig,
+} from "../config/productDetailCacheConfig";
+export type { ProductDetailCacheConfig } from "../config/productDetailCacheConfig";
 
 export const PRODUCT_DETAIL_CACHE = "product_detail";
 export const PRODUCT_DETAIL_KEY_VERSION = "v1";
 export const PRODUCT_DETAIL_TTL_MS = 60_000;
 export const PRODUCT_DETAIL_TTL_JITTER = 0.1;
-export const CACHE_COMMAND_TIMEOUT_MS = 75;
-export const CACHE_RECONNECT_BASE_DELAY_MS = 200;
-export const CACHE_MAX_RECONNECT_DELAY_MS = 30_000;
-export const DEFAULT_CACHE_KEY_PREFIX = "mkt:cache";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const PREFIX_PATTERN = /^[a-z0-9](?:[a-z0-9:-]{0,78}[a-z0-9])?$/;
 
 export interface ProductDetailCachePort {
   getOrLoad(
@@ -47,78 +55,6 @@ export interface CacheClient {
     milliseconds: number,
   ): Promise<unknown>;
   del(key: string): Promise<number>;
-}
-
-export type ProductDetailCacheConfig =
-  | { enabled: false }
-  | {
-      enabled: true;
-      prefix: string;
-      connection: RedisOptions;
-    };
-
-export function productDetailCacheConfig(
-  env: NodeJS.ProcessEnv = process.env,
-): ProductDetailCacheConfig {
-  if (env.PRODUCT_DETAIL_CACHE_ENABLED !== "true") {
-    return { enabled: false };
-  }
-
-  let url: URL;
-  try {
-    url = new URL(env.CACHE_REDIS_URL ?? "");
-  } catch {
-    throw new ValidationError(
-      "CACHE_REDIS_URL is required when PRODUCT_DETAIL_CACHE_ENABLED=true",
-    );
-  }
-
-  const db =
-    url.pathname === "/" || url.pathname === ""
-      ? 0
-      : Number(url.pathname.slice(1));
-  const prefix = env.CACHE_KEY_PREFIX ?? DEFAULT_CACHE_KEY_PREFIX;
-
-  if (
-    !["redis:", "rediss:"].includes(url.protocol) ||
-    !url.hostname ||
-    url.search ||
-    url.hash ||
-    !Number.isInteger(db) ||
-    db < 0 ||
-    db > 15 ||
-    !PREFIX_PATTERN.test(prefix)
-  ) {
-    throw new ValidationError("Invalid product detail cache configuration");
-  }
-
-  return {
-    enabled: true,
-    prefix,
-    connection: {
-      host: url.hostname,
-      port: Number(url.port || 6379),
-      db,
-      username: url.username ? decodeURIComponent(url.username) : undefined,
-      password: url.password ? decodeURIComponent(url.password) : undefined,
-      tls: url.protocol === "rediss:" ? {} : undefined,
-      connectTimeout: 1000,
-      commandTimeout: CACHE_COMMAND_TIMEOUT_MS,
-      maxRetriesPerRequest: 0,
-      enableOfflineQueue: false,
-      // Never gives up: reads stay on PostgreSQL until Redis is back.
-      retryStrategy: cacheReconnectDelayMs,
-    },
-  };
-}
-
-// Exponential backoff without an attempt limit: 200 ms, 400 ms, 800 ms ... up to 30 s.
-export function cacheReconnectDelayMs(attempt: number): number {
-  const exponent = Math.min(Math.max(attempt, 1) - 1, 20);
-  return Math.min(
-    CACHE_RECONNECT_BASE_DELAY_MS * 2 ** exponent,
-    CACHE_MAX_RECONNECT_DELAY_MS,
-  );
 }
 
 // The id is used as given: only a UUID already in lowercase becomes a key. Any

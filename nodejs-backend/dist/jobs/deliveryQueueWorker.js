@@ -42,6 +42,8 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+// First import: loads .env and validates the environment before any other module reads it.
+require("../config/bootstrap");
 const db_1 = __importStar(require("../config/db"));
 const deliveryQueue_1 = require("./deliveryQueue");
 const logger_1 = require("../utils/logger");

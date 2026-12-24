@@ -1,3 +1,5 @@
+// First import: loads .env and validates the environment before any other module reads it.
+import "../config/bootstrap";
 import prisma from "../config/db";
 import { DeliveryRepository } from "../repositories/deliveryRepository";
 import { DeliveryService } from "../services/deliveryService";

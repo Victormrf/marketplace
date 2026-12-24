@@ -1,3 +1,5 @@
+// First import: loads .env and validates the environment before any other module reads it.
+import "../config/bootstrap";
 import prisma, { logDatabasePool } from "../config/db";
 import {
   closeDeliveryWorker,

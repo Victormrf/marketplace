@@ -1,5 +1,5 @@
 import { Queue, Worker, UnrecoverableError } from "bullmq";
-import type { RedisOptions, Job, JobsOptions } from "bullmq";
+import type { Job, JobsOptions } from "bullmq";
 import { Prisma } from "@prisma/client";
 import { processDeliveryProgressionJob } from "./deliveryProgression";
 import {
@@ -10,9 +10,13 @@ import type {
   DeliveryProgressionJob,
   DeliveryProgressionResult,
 } from "../types/deliveryProgression";
+import type { DeliveryQueueConfig } from "../config/deliveryQueueConfig";
 import { ValidationError } from "../utils/customErrors";
 import { logger } from "../utils/logger";
 import type { Logger } from "../utils/logger";
+
+export { deliveryQueueConfig } from "../config/deliveryQueueConfig";
+export type { DeliveryQueueConfig } from "../config/deliveryQueueConfig";
 
 export const DELIVERY_QUEUE = "delivery-progression";
 export const DELIVERY_JOB = "advance-delivery-v1";
@@ -23,57 +27,6 @@ export const DELIVERY_JOB_OPTIONS: JobsOptions = {
   removeOnFail: { age: 604800, count: 500 },
   stackTraceLimit: 1,
 };
-
-export type DeliveryQueueConfig = {
-  connection: RedisOptions;
-  prefix: string;
-  concurrency: number;
-};
-
-export function deliveryQueueConfig(
-  env: NodeJS.ProcessEnv = process.env,
-): DeliveryQueueConfig {
-  let url: URL;
-  try {
-    url = new URL(env.DELIVERY_REDIS_URL ?? "");
-  } catch {
-    throw new ValidationError("DELIVERY_REDIS_URL is required");
-  }
-  const db =
-    url.pathname === "/" || url.pathname === ""
-      ? 0
-      : Number(url.pathname.slice(1));
-  const concurrency = Number(env.DELIVERY_WORKER_CONCURRENCY ?? "1");
-  const prefix = env.DELIVERY_QUEUE_PREFIX ?? "marketplace-delivery";
-  if (
-    !["redis:", "rediss:"].includes(url.protocol) ||
-    !url.hostname ||
-    url.search ||
-    url.hash ||
-    !Number.isInteger(db) ||
-    db < 0 ||
-    db > 15 ||
-    !Number.isInteger(concurrency) ||
-    concurrency < 1 ||
-    concurrency > 4 ||
-    !/^[a-z0-9-]{1,80}$/.test(prefix)
-  ) {
-    throw new ValidationError("Invalid delivery queue configuration");
-  }
-  return {
-    prefix,
-    concurrency,
-    connection: {
-      host: url.hostname,
-      port: Number(url.port || 6379),
-      db,
-      username: url.username ? decodeURIComponent(url.username) : undefined,
-      password: url.password ? decodeURIComponent(url.password) : undefined,
-      tls: url.protocol === "rediss:" ? {} : undefined,
-      connectTimeout: 3000,
-    },
-  };
-}
 
 export const DELIVERY_FAILURE_CODES = [
   "INVALID_DELIVERY_JOB",
