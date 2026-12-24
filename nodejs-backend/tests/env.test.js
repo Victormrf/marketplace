@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
+const dotenv = require("dotenv");
 
 const {
   PUBLIC_JWT_SECRETS,
@@ -406,6 +407,151 @@ test("no error message carries a value", () => {
 
   for (const error of errors) {
     assert.match(error, /[A-Z]+_[A-Z]+|PORT/);
+  }
+});
+
+// --- Documentation and example files ------------------------------------------
+
+const EXAMPLES = [
+  ".env.example",
+  ".env.test.example",
+  ".env.production.example",
+];
+const SIMULATOR_VARIABLES = [
+  "PAYMENT_PROVIDER_SCENARIO",
+  "REFUND_PROVIDER_SCENARIO",
+  "PROVIDER_SIMULATED_LATENCY_MS",
+  "PROVIDER_SIMULATED_HANG_MS",
+  "PROVIDER_SIMULATED_LEDGER_MAX_IDENTITIES",
+  "PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION",
+];
+
+function readExample(name) {
+  return fs.readFileSync(path.join(BACKEND, name), "utf8");
+}
+
+/** Every `env.NAME` and `process.env.NAME` read in src/. */
+function variablesReadInSource() {
+  const source = path.join(BACKEND, "src");
+  const names = new Set();
+
+  for (const file of fs.readdirSync(source, { recursive: true })) {
+    if (!file.endsWith(".ts")) {
+      continue;
+    }
+
+    const text = fs.readFileSync(path.join(source, file), "utf8");
+
+    for (const match of text.matchAll(/\benv\??\.([A-Z][A-Z0-9_]+)/g)) {
+      names.add(match[1]);
+    }
+  }
+
+  return [...names].sort();
+}
+
+test("every variable read in src is documented and in the examples", () => {
+  const names = variablesReadInSource();
+  const documentation = readExample("docs/ENVIRONMENT.md")
+    .split("## Variáveis do backend")[1]
+    .split("## Secrets")[0];
+  const documented = [...documentation.matchAll(/^\| `([A-Z][A-Z0-9_]+)` \|/gm)]
+    .map((match) => match[1])
+    .sort();
+
+  assert.ok(names.length >= 45, `found only ${names.length}`);
+  assert.deepEqual(documented, names);
+
+  for (const file of EXAMPLES) {
+    const expected = file.includes("production")
+      ? names.filter((name) => !SIMULATOR_VARIABLES.includes(name))
+      : names;
+
+    assert.deepEqual(
+      Object.keys(dotenv.parse(readExample(file))).sort(),
+      expected,
+      file,
+    );
+  }
+});
+
+test("the examples hold no real secret", () => {
+  const placeholder = /^$|change-me|never-use-in-production/;
+
+  for (const file of EXAMPLES) {
+    const values = dotenv.parse(readExample(file));
+
+    for (const name of [
+      "JWT_SECRET",
+      "CLOUDINARY_API_KEY",
+      "CLOUDINARY_API_SECRET",
+      "METRICS_REMOTE_TOKEN_FILE",
+    ]) {
+      assert.match(values[name], placeholder, `${file} ${name}`);
+    }
+
+    for (const name of [
+      "DATABASE_URL",
+      "CACHE_REDIS_URL",
+      "DELIVERY_REDIS_URL",
+    ]) {
+      const { password } = new URL(values[name]);
+      const allowed = ["", "PASSWORD"];
+
+      if (file === ".env.example" && name === "DATABASE_URL") {
+        // Credential of the local Docker Compose, the only exception.
+        allowed.push("marketplace_dev_password");
+      }
+
+      assert.ok(allowed.includes(password), `${file} ${name}`);
+    }
+  }
+});
+
+test("the development and test examples are valid for every process", () => {
+  for (const file of [".env.example", ".env.test.example"]) {
+    const values = dotenv.parse(readExample(file));
+
+    for (const kind of ALL_KINDS) {
+      assert.deepEqual(
+        validateEnvironment(kind, values),
+        { errors: [], warnings: [] },
+        `${file} ${kind}`,
+      );
+    }
+  }
+});
+
+test("the production example never carries the simulator opt-in", () => {
+  const text = readExample(".env.production.example");
+  const values = dotenv.parse(text);
+
+  assert.doesNotMatch(text, /PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION/);
+  assert.equal(values.RATE_LIMIT_ENABLED, "true");
+  assert.equal(values.TRUST_PROXY_HOPS, "1");
+
+  // Only what has to come from outside the file is missing.
+  const errors = errorsOf("api", values);
+
+  assert.equal(errors.length, 2, JSON.stringify(errors));
+  assert.match(errors.join("\n"), /JWT_SECRET is required/);
+  assert.match(
+    errors.join("\n"),
+    /PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION=true/,
+  );
+  assert.deepEqual(
+    errorsOf("api", {
+      ...values,
+      JWT_SECRET: randomBytes(32).toString("hex"),
+      PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true",
+    }),
+    [],
+  );
+
+  for (const kind of ALL_KINDS.filter(
+    (name) => !["api", "provider-reconciliation"].includes(name),
+  )) {
+    assert.deepEqual(errorsOf(kind, values), [], kind);
   }
 });
 
