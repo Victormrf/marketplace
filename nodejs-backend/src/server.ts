@@ -32,9 +32,11 @@ import {
 } from "./observability/postgresMetrics";
 
 import { liveness, readiness, checkDatabase } from "./observability/health";
+import { corsAllowedOrigins } from "./config/cors";
 import { instanceId, trustProxyHops } from "./config/instance";
 import { shutdownTimeoutMs } from "./config/shutdown";
 import { createRateLimitRuntime } from "./middlewares/rateLimit";
+import { securityHeaders } from "./middlewares/securityHeaders";
 
 export {
   DEFAULT_SHUTDOWN_TIMEOUT_MS,
@@ -76,6 +78,11 @@ export function drainServer(
 }
 
 const app = express();
+const docsEnabled = process.env.NODE_ENV !== "production";
+
+app.disable("x-powered-by");
+app.use(securityHeaders({ docsEnabled }));
+
 const shutdownDeadlineMs = shutdownTimeoutMs();
 let draining = false;
 let inFlight = 0;
@@ -128,7 +135,7 @@ app.get("/", (req, res) => {
   res.send("Server running on port 8000");
 });
 
-if (process.env.NODE_ENV !== "production") {
+if (docsEnabled) {
   const docsDirectory = path.resolve(__dirname, "../docs");
 
   app.get("/docs", (_req, res) => {
@@ -145,12 +152,11 @@ if (process.env.NODE_ENV !== "production") {
   });
 }
 
-app.use(
-  cors({
-    origin: ["http://localhost:3000", "https://v-market-one.vercel.app"], // frontend Next.js
-    credentials: true,
-  }),
-);
+const allowedOrigins = corsAllowedOrigins();
+
+if (allowedOrigins.length > 0) {
+  app.use(cors({ origin: allowedOrigins, credentials: true }));
+}
 
 app.use(cookieParser());
 

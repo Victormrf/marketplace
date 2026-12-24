@@ -401,7 +401,7 @@ test("no error message carries a value", () => {
     PROVIDER_TIMEOUT_MS: marker,
   });
 
-  assert.ok(errors.length >= 11, JSON.stringify(errors, null, 2));
+  assert.ok(errors.length >= 12, JSON.stringify(errors, null, 2));
   assert.doesNotMatch(errors.join("\n"), new RegExp(marker));
 
   for (const error of errors) {
@@ -527,6 +527,7 @@ test("a real API process shows every problem, no value, and opens no port", asyn
         JWT_SECRET: "jwt-value-marker",
         RATE_LIMIT_ENABLED: "true",
         CACHE_REDIS_URL: "redis://:redis-pass-marker@127.0.0.1:6398/0",
+        CORS_ALLOWED_ORIGINS: "https://cors-marker.example/path",
         SHUTDOWN_TIMEOUT_MS: "7",
       }),
     },
@@ -557,6 +558,7 @@ test("a real API process shows every problem, no value, and opens no port", asyn
     "DATABASE_CONNECTION_LIMIT",
     "JWT_SECRET",
     "TRUST_PROXY_HOPS",
+    "CORS_ALLOWED_ORIGINS",
     "SHUTDOWN_TIMEOUT_MS",
     "PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION",
   ]) {

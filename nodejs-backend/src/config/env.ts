@@ -6,6 +6,7 @@ import {
 } from "../providers/simulatedScenarios";
 import { reconciliationConfig } from "../reconciliation/reconciliationConfig";
 import { ValidationError } from "../utils/customErrors";
+import { corsAllowedOrigins } from "./cors";
 import { databasePoolConfig } from "./databasePool";
 import { deliveryQueueConfig, discoveryInterval } from "./deliveryQueueConfig";
 import { instanceId, trustProxyHops } from "./instance";
@@ -184,6 +185,7 @@ const DATABASE_URL_CHECK: Check = {
 
 const API_CHECKS: readonly Check[] = [
   { variables: ["PORT"], run: requireValidPort },
+  { variables: ["CORS_ALLOWED_ORIGINS"], run: corsAllowedOrigins },
   { variables: ["TRUST_PROXY_HOPS"], run: trustProxyHops },
   { variables: ["INSTANCE_ID"], run: instanceId },
   { variables: ["SHUTDOWN_TIMEOUT_MS"], run: shutdownTimeoutMs },

@@ -7,6 +7,7 @@ const providerResilienceConfig_1 = require("../providers/providerResilienceConfi
 const simulatedScenarios_1 = require("../providers/simulatedScenarios");
 const reconciliationConfig_1 = require("../reconciliation/reconciliationConfig");
 const customErrors_1 = require("../utils/customErrors");
+const cors_1 = require("./cors");
 const databasePool_1 = require("./databasePool");
 const deliveryQueueConfig_1 = require("./deliveryQueueConfig");
 const instance_1 = require("./instance");
@@ -125,6 +126,7 @@ const DATABASE_URL_CHECK = {
 };
 const API_CHECKS = [
     { variables: ["PORT"], run: requireValidPort },
+    { variables: ["CORS_ALLOWED_ORIGINS"], run: cors_1.corsAllowedOrigins },
     { variables: ["TRUST_PROXY_HOPS"], run: instance_1.trustProxyHops },
     { variables: ["INSTANCE_ID"], run: instance_1.instanceId },
     { variables: ["SHUTDOWN_TIMEOUT_MS"], run: shutdown_1.shutdownTimeoutMs },

@@ -78,9 +78,11 @@ const productDetailCache_1 = require("./cache/productDetailCache");
 const metrics_1 = require("./observability/metrics");
 const postgresMetrics_1 = require("./observability/postgresMetrics");
 const health_1 = require("./observability/health");
+const cors_2 = require("./config/cors");
 const instance_1 = require("./config/instance");
 const shutdown_1 = require("./config/shutdown");
 const rateLimit_1 = require("./middlewares/rateLimit");
+const securityHeaders_1 = require("./middlewares/securityHeaders");
 var shutdown_2 = require("./config/shutdown");
 Object.defineProperty(exports, "DEFAULT_SHUTDOWN_TIMEOUT_MS", { enumerable: true, get: function () { return shutdown_2.DEFAULT_SHUTDOWN_TIMEOUT_MS; } });
 Object.defineProperty(exports, "shutdownTimeoutMs", { enumerable: true, get: function () { return shutdown_2.shutdownTimeoutMs; } });
@@ -114,6 +116,9 @@ function drainServer(server, timeoutMs) {
 }
 const app = (0, express_1.default)();
 exports.app = app;
+const docsEnabled = process.env.NODE_ENV !== "production";
+app.disable("x-powered-by");
+app.use((0, securityHeaders_1.securityHeaders)({ docsEnabled }));
 const shutdownDeadlineMs = (0, shutdown_1.shutdownTimeoutMs)();
 let draining = false;
 let inFlight = 0;
@@ -155,7 +160,7 @@ const PORT = process.env.PORT || 8000;
 app.get("/", (req, res) => {
     res.send("Server running on port 8000");
 });
-if (process.env.NODE_ENV !== "production") {
+if (docsEnabled) {
     const docsDirectory = path_1.default.resolve(__dirname, "../docs");
     app.get("/docs", (_req, res) => {
         res.sendFile(path_1.default.join(docsDirectory, "index.html"));
@@ -168,10 +173,10 @@ if (process.env.NODE_ENV !== "production") {
         res.sendFile(path_1.default.join(docsDirectory, "openapi.yaml"));
     });
 }
-app.use((0, cors_1.default)({
-    origin: ["http://localhost:3000", "https://v-market-one.vercel.app"], // frontend Next.js
-    credentials: true,
-}));
+const allowedOrigins = (0, cors_2.corsAllowedOrigins)();
+if (allowedOrigins.length > 0) {
+    app.use((0, cors_1.default)({ origin: allowedOrigins, credentials: true }));
+}
 app.use((0, cookie_parser_1.default)());
 if (rateLimits.enabled) {
     // Before the routers, so a blocked request never reaches the handler.
