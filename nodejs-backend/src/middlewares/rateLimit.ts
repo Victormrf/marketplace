@@ -8,7 +8,7 @@ import { rateLimitConfig } from "../config/rateLimitConfig";
 import type { RateLimitConfig } from "../config/rateLimitConfig";
 import { metrics as defaultMetrics } from "../observability/metrics";
 import type { Metrics, RateLimitRoute } from "../observability/metrics";
-import { requireJwtSecret } from "../utils/jwt";
+import { JWT_ALGORITHMS, requireJwtSecret } from "../utils/jwt";
 import { logger as defaultLogger } from "../utils/logger";
 import type { Logger } from "../utils/logger";
 
@@ -92,7 +92,9 @@ export const tokenSubjectIdentity: RateLimitIdentity = (req) => {
   }
 
   try {
-    const decoded = jwt.verify(token, requireJwtSecret()) as JwtPayload;
+    const decoded = jwt.verify(token, requireJwtSecret(), {
+      algorithms: JWT_ALGORITHMS,
+    }) as JwtPayload;
 
     return typeof decoded.sub === "string" ? `user:${decoded.sub}` : null;
   } catch {

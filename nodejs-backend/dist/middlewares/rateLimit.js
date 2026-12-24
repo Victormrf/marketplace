@@ -83,7 +83,9 @@ const tokenSubjectIdentity = (req) => {
         return null;
     }
     try {
-        const decoded = jsonwebtoken_1.default.verify(token, (0, jwt_1.requireJwtSecret)());
+        const decoded = jsonwebtoken_1.default.verify(token, (0, jwt_1.requireJwtSecret)(), {
+            algorithms: jwt_1.JWT_ALGORITHMS,
+        });
         return typeof decoded.sub === "string" ? `user:${decoded.sub}` : null;
     }
     catch (_b) {

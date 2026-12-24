@@ -16,6 +16,7 @@ exports.sellerRoutes = void 0;
 const express_1 = require("express");
 const authMiddleware_1 = require("../middlewares/authMiddleware");
 const roleMiddleware_1 = require("../middlewares/roleMiddleware");
+const uploadErrors_1 = require("../middlewares/uploadErrors");
 const uploadSellerLogo_1 = __importDefault(require("../middlewares/uploadSellerLogo"));
 const sellerService_1 = require("../services/sellerService");
 const customErrors_1 = require("../utils/customErrors");
@@ -34,7 +35,7 @@ function sendError(error, res) {
         return res;
     return res.status(500).json({ message: "Internal Server Error" });
 }
-exports.sellerRoutes.post("/", authMiddleware_1.authMiddleware, uploadSellerLogo_1.default.single("logo"), (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+exports.sellerRoutes.post("/", authMiddleware_1.authMiddleware, uploadSellerLogo_1.default.single("logo"), uploadErrors_1.uploadErrors, (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         res.status(201).json(yield sellerService_1.sellerService.createSellerProfile(req.user.id, Object.assign(Object.assign({}, (req.body || {})), (req.file ? { logo: req.file.path } : {}))));
     }
@@ -60,7 +61,7 @@ exports.sellerRoutes.get("/", authMiddleware_1.authMiddleware, (req, res) => __a
         sendError(error, res);
     }
 }));
-exports.sellerRoutes.put("/", authMiddleware_1.authMiddleware, uploadSellerLogo_1.default.single("logo"), (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+exports.sellerRoutes.put("/", authMiddleware_1.authMiddleware, uploadSellerLogo_1.default.single("logo"), uploadErrors_1.uploadErrors, (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         res.status(200).json(yield sellerService_1.sellerService.updateSellerProfile(req.user.id, Object.assign(Object.assign({}, (req.body || {})), (req.file ? { logo: req.file.path } : {}))));
     }

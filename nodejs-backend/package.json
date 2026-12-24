@@ -67,6 +67,8 @@
     "test:rate-limit": "node --test tests/rate-limit.test.js",
     "test:env": "npm run build && node --test tests/env.test.js",
     "test:security-headers": "npm run build && node --test tests/security-headers.test.js",
+    "test:upload-security": "npm run build && node --test tests/upload-security.test.js",
+    "test:session-token": "npm run build && node --test tests/session-token.test.js",
     "test:api-load-balancer": "node --test --test-concurrency=1 tests/api-load-balancer.integration.test.js",
     "test:instance-shutdown": "node --test tests/instance-shutdown.test.js",
     "test:instance-failures": "node --test --test-concurrency=1 tests/instance-failures.integration.test.js",
