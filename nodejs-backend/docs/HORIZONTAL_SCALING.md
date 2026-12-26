@@ -391,6 +391,9 @@ provider real (fase 11), a API em produção não sobe sem ela.
 
 ## Variáveis que precisam ser iguais em todas as instâncias
 
+A lista completa, com padrões e regras por ambiente, está em
+[ENVIRONMENT.md](ENVIRONMENT.md).
+
 | Variável | Por quê |
 | --- | --- |
 | `JWT_SECRET` | Um token emitido por uma instância precisa ser aceito pelas outras. |
@@ -404,7 +407,7 @@ provider real (fase 11), a API em produção não sobe sem ela.
 | `METRICS_ENABLED`, `CLOUDINARY_*`, `LOG_LEVEL` | Observabilidade e upload consistentes. |
 | `RATE_LIMIT_*` | O contador é um só; limites ou janelas diferentes dariam respostas diferentes à mesma identidade. |
 | `TRUST_PROXY_HOPS` | Com valores diferentes, a mesma requisição seria contada por IPs diferentes. |
-| CORS | As origens estão fixas em `src/server.ts`; iguais por construção. |
+| `CORS_ALLOWED_ORIGINS` | Com origens diferentes, o navegador seria aceito por uma instância e recusado por outra. |
 
 Podem variar por processo: `PORT`, `INSTANCE_ID`, `DATABASE_CONNECTION_LIMIT`,
 `DATABASE_POOL_TIMEOUT_S` e `DELIVERY_WORKER_CONCURRENCY`.

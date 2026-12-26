@@ -9,9 +9,8 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DISCOVERY_SCHEDULER = exports.DISCOVERY_JOB = exports.DISCOVERY_QUEUE = void 0;
+exports.DISCOVERY_SCHEDULER = exports.DISCOVERY_JOB = exports.DISCOVERY_QUEUE = exports.discoveryInterval = void 0;
 exports.parseDiscoveryJob = parseDiscoveryJob;
-exports.discoveryInterval = discoveryInterval;
 exports.createDiscoveryQueue = createDiscoveryQueue;
 exports.configureDiscoveryScheduler = configureDiscoveryScheduler;
 exports.removeDiscoveryScheduler = removeDiscoveryScheduler;
@@ -21,6 +20,8 @@ const bullmq_1 = require("bullmq");
 const deliveryProgression_1 = require("./deliveryProgression");
 const deliveryQueue_1 = require("./deliveryQueue");
 const deliveryQueue_2 = require("./deliveryQueue");
+const deliveryQueueConfig_1 = require("../config/deliveryQueueConfig");
+Object.defineProperty(exports, "discoveryInterval", { enumerable: true, get: function () { return deliveryQueueConfig_1.discoveryInterval; } });
 const customErrors_1 = require("../utils/customErrors");
 const logger_1 = require("../utils/logger");
 exports.DISCOVERY_QUEUE = "delivery-discovery";
@@ -38,16 +39,6 @@ function parseDiscoveryJob(value) {
     }
     return { version: 1 };
 }
-function discoveryInterval(env = process.env) {
-    var _a;
-    const interval = Number((_a = env.DELIVERY_DISCOVERY_INTERVAL_MS) !== null && _a !== void 0 ? _a : "300000");
-    if (!Number.isSafeInteger(interval) ||
-        interval < 60000 ||
-        interval > 86400000) {
-        throw new customErrors_1.ValidationError("Discovery interval must be 60000–86400000 ms");
-    }
-    return interval;
-}
 function createDiscoveryQueue(config, log = logger_1.logger) {
     const queue = new bullmq_1.Queue(exports.DISCOVERY_QUEUE, {
         prefix: config.prefix,
@@ -61,7 +52,7 @@ function createDiscoveryQueue(config, log = logger_1.logger) {
 function configureDiscoveryScheduler(queue_1, interval_1) {
     return __awaiter(this, arguments, void 0, function* (queue, interval, log = logger_1.logger) {
         // Operational guard cannot be bypassed with NODE_ENV=test.
-        discoveryInterval({ DELIVERY_DISCOVERY_INTERVAL_MS: String(interval) });
+        (0, deliveryQueueConfig_1.discoveryInterval)({ DELIVERY_DISCOVERY_INTERVAL_MS: String(interval) });
         yield queue.upsertJobScheduler(exports.DISCOVERY_SCHEDULER, { every: interval }, { name: exports.DISCOVERY_JOB, data: { version: 1 }, opts: deliveryQueue_1.DELIVERY_JOB_OPTIONS });
         log.info("delivery.discovery.configured");
     });

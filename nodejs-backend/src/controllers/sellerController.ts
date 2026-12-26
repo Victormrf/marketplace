@@ -1,6 +1,7 @@
-import { Response, Router } from "express";
+import { Request, Response, Router } from "express";
 import { authMiddleware } from "../middlewares/authMiddleware";
 import { roleMiddleware } from "../middlewares/roleMiddleware";
+import { uploadErrors } from "../middlewares/uploadErrors";
 import uploadSellerLogo from "../middlewares/uploadSellerLogo";
 import { sellerService } from "../services/sellerService";
 import {
@@ -31,7 +32,8 @@ sellerRoutes.post(
   "/",
   authMiddleware,
   uploadSellerLogo.single("logo"),
-  async (req, res) => {
+  uploadErrors,
+  async (req: Request, res: Response) => {
     try {
       res.status(201).json(
         await sellerService.createSellerProfile(req.user.id, {
@@ -72,7 +74,8 @@ sellerRoutes.put(
   "/",
   authMiddleware,
   uploadSellerLogo.single("logo"),
-  async (req, res) => {
+  uploadErrors,
+  async (req: Request, res: Response) => {
     try {
       res.status(200).json(
         await sellerService.updateSellerProfile(req.user.id, {

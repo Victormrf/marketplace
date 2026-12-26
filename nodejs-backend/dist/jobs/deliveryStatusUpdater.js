@@ -20,6 +20,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.updateDeliveryStatuses = updateDeliveryStatuses;
+// First import: loads .env and validates the environment before any other module reads it.
+require("../config/bootstrap");
 const db_1 = __importDefault(require("../config/db"));
 const deliveryRepository_1 = require("../repositories/deliveryRepository");
 const deliveryService_1 = require("../services/deliveryService");

@@ -17,6 +17,7 @@ exports.readCatalogFilters = readCatalogFilters;
 const client_1 = require("@prisma/client");
 const express_1 = require("express");
 const authMiddleware_1 = require("../middlewares/authMiddleware");
+const uploadErrors_1 = require("../middlewares/uploadErrors");
 const uploadProductImage_1 = __importDefault(require("../middlewares/uploadProductImage"));
 const productService_1 = require("../services/productService");
 const productRead_1 = require("../types/productRead");
@@ -97,7 +98,7 @@ function sendProductError(error, res) {
 function inputWithUploadedImage(req) {
     return Object.assign(Object.assign({}, req.body), (req.file ? { image: req.file.path } : {}));
 }
-exports.productRoutes.post("/", authMiddleware_1.authMiddleware, uploadProductImage_1.default.single("image"), (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+exports.productRoutes.post("/", authMiddleware_1.authMiddleware, uploadProductImage_1.default.single("image"), uploadErrors_1.uploadErrors, (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const product = yield productService.createProduct({ id: req.user.id, role: req.user.role }, inputWithUploadedImage(req));
         res.status(201).json(product);
@@ -165,7 +166,7 @@ exports.productRoutes.get("/:productIds", (req, res) => __awaiter(void 0, void 0
         sendProductError(error, res);
     }
 }));
-exports.productRoutes.put("/:productId", authMiddleware_1.authMiddleware, uploadProductImage_1.default.single("image"), (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+exports.productRoutes.put("/:productId", authMiddleware_1.authMiddleware, uploadProductImage_1.default.single("image"), uploadErrors_1.uploadErrors, (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const product = yield productService.updateProduct(req.params.productId, { id: req.user.id, role: req.user.role }, inputWithUploadedImage(req));
         res.status(200).json(product);

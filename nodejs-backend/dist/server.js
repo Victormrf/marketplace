@@ -45,11 +45,12 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.rateLimits = exports.app = exports.SHUTDOWN_TIMEOUT_EXIT_CODE = exports.DEFAULT_SHUTDOWN_TIMEOUT_MS = void 0;
-exports.shutdownTimeoutMs = shutdownTimeoutMs;
+exports.rateLimits = exports.app = exports.SHUTDOWN_TIMEOUT_EXIT_CODE = exports.shutdownTimeoutMs = exports.DEFAULT_SHUTDOWN_TIMEOUT_MS = void 0;
 exports.drainServer = drainServer;
 exports.shutdown = shutdown;
 exports.listen = listen;
+// First import: loads .env and validates the environment before any other module reads it.
+require("./config/bootstrap");
 const tracing_1 = require("./observability/tracing");
 const express_1 = __importDefault(require("express"));
 const db_1 = __importStar(require("./config/db"));
@@ -77,31 +78,19 @@ const productDetailCache_1 = require("./cache/productDetailCache");
 const metrics_1 = require("./observability/metrics");
 const postgresMetrics_1 = require("./observability/postgresMetrics");
 const health_1 = require("./observability/health");
+const cors_2 = require("./config/cors");
 const instance_1 = require("./config/instance");
+const shutdown_1 = require("./config/shutdown");
 const rateLimit_1 = require("./middlewares/rateLimit");
-const customErrors_1 = require("./utils/customErrors");
-exports.DEFAULT_SHUTDOWN_TIMEOUT_MS = 15000;
+const securityHeaders_1 = require("./middlewares/securityHeaders");
+var shutdown_2 = require("./config/shutdown");
+Object.defineProperty(exports, "DEFAULT_SHUTDOWN_TIMEOUT_MS", { enumerable: true, get: function () { return shutdown_2.DEFAULT_SHUTDOWN_TIMEOUT_MS; } });
+Object.defineProperty(exports, "shutdownTimeoutMs", { enumerable: true, get: function () { return shutdown_2.shutdownTimeoutMs; } });
 /** Exit code when in-flight requests outlived SHUTDOWN_TIMEOUT_MS. */
 exports.SHUTDOWN_TIMEOUT_EXIT_CODE = 3;
 const RESOURCE_CLOSE_TIMEOUT_MS = 5000;
 /** After the deadline the stuck requests are abandoned: close resources quickly. */
 const RESOURCE_CLOSE_AFTER_TIMEOUT_MS = 1000;
-/**
- * SHUTDOWN_TIMEOUT_MS: how long a stopping instance waits for in-flight
- * requests. The default (15 s) is above the 9.6 s worst case of a request
- * that calls a provider.
- */
-function shutdownTimeoutMs(env = process.env) {
-    const raw = env.SHUTDOWN_TIMEOUT_MS;
-    if (raw === undefined || raw.trim() === "") {
-        return exports.DEFAULT_SHUTDOWN_TIMEOUT_MS;
-    }
-    const value = Number(raw);
-    if (!/^\d+$/.test(raw.trim()) || value < 1000 || value > 120000) {
-        throw new customErrors_1.ValidationError("SHUTDOWN_TIMEOUT_MS must be an integer between 1000 and 120000");
-    }
-    return value;
-}
 /**
  * Stops accepting connections and waits for the open ones to finish, up to
  * `timeoutMs`. Keep-alive sockets are closed as soon as they become idle.
@@ -127,7 +116,10 @@ function drainServer(server, timeoutMs) {
 }
 const app = (0, express_1.default)();
 exports.app = app;
-const shutdownDeadlineMs = shutdownTimeoutMs();
+const docsEnabled = process.env.NODE_ENV !== "production";
+app.disable("x-powered-by");
+app.use((0, securityHeaders_1.securityHeaders)({ docsEnabled }));
+const shutdownDeadlineMs = (0, shutdown_1.shutdownTimeoutMs)();
 let draining = false;
 let inFlight = 0;
 const proxyHops = (0, instance_1.trustProxyHops)();
@@ -168,7 +160,7 @@ const PORT = process.env.PORT || 8000;
 app.get("/", (req, res) => {
     res.send("Server running on port 8000");
 });
-if (process.env.NODE_ENV !== "production") {
+if (docsEnabled) {
     const docsDirectory = path_1.default.resolve(__dirname, "../docs");
     app.get("/docs", (_req, res) => {
         res.sendFile(path_1.default.join(docsDirectory, "index.html"));
@@ -181,10 +173,10 @@ if (process.env.NODE_ENV !== "production") {
         res.sendFile(path_1.default.join(docsDirectory, "openapi.yaml"));
     });
 }
-app.use((0, cors_1.default)({
-    origin: ["http://localhost:3000", "https://v-market-one.vercel.app"], // frontend Next.js
-    credentials: true,
-}));
+const allowedOrigins = (0, cors_2.corsAllowedOrigins)();
+if (allowedOrigins.length > 0) {
+    app.use((0, cors_1.default)({ origin: allowedOrigins, credentials: true }));
+}
 app.use((0, cookie_parser_1.default)());
 if (rateLimits.enabled) {
     // Before the routers, so a blocked request never reaches the handler.

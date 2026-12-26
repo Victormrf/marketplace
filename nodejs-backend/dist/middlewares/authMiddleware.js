@@ -22,14 +22,18 @@ function authMiddleware(req, res, next) {
     return __awaiter(this, void 0, void 0, function* () {
         var _a;
         const authHeader = req.header("Authorization");
-        const tokenFromHeader = (authHeader === null || authHeader === void 0 ? void 0 : authHeader.startsWith("Bearer ")) ? authHeader.slice(7) : undefined;
+        const tokenFromHeader = (authHeader === null || authHeader === void 0 ? void 0 : authHeader.startsWith("Bearer "))
+            ? authHeader.slice(7)
+            : undefined;
         const token = tokenFromHeader || ((_a = req.cookies) === null || _a === void 0 ? void 0 : _a.token);
         if (!token) {
             res.status(401).json({ message: "Invalid credentials" });
             return;
         }
         try {
-            const decoded = jsonwebtoken_1.default.verify(token, (0, jwt_1.requireJwtSecret)());
+            const decoded = jsonwebtoken_1.default.verify(token, (0, jwt_1.requireJwtSecret)(), {
+                algorithms: jwt_1.JWT_ALGORITHMS,
+            });
             if (typeof decoded.sub !== "string")
                 throw new Error("Invalid subject");
             const user = yield userRepository_1.userRepository.findIdentity(decoded.sub);

@@ -1,6 +1,7 @@
 import { ProductCategory } from "@prisma/client";
 import { Request, Response, Router } from "express";
 import { authMiddleware } from "../middlewares/authMiddleware";
+import { uploadErrors } from "../middlewares/uploadErrors";
 import uploadProductImage from "../middlewares/uploadProductImage";
 import {
   ProductForbiddenError,
@@ -118,7 +119,8 @@ productRoutes.post(
   "/",
   authMiddleware,
   uploadProductImage.single("image"),
-  async (req, res) => {
+  uploadErrors,
+  async (req: Request, res: Response) => {
     try {
       const product = await productService.createProduct(
         { id: req.user.id, role: req.user.role },
@@ -219,7 +221,8 @@ productRoutes.put(
   "/:productId",
   authMiddleware,
   uploadProductImage.single("image"),
-  async (req, res) => {
+  uploadErrors,
+  async (req: Request, res: Response) => {
     try {
       const product = await productService.updateProduct(
         req.params.productId,

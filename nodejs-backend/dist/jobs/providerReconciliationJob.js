@@ -45,6 +45,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.parseReconciliationArguments = parseReconciliationArguments;
 exports.formatReconciliationSummary = formatReconciliationSummary;
 exports.runReconciliationJob = runReconciliationJob;
+// First import: loads .env and validates the environment before any other module reads it.
+require("../config/bootstrap");
 const db_1 = __importStar(require("../config/db"));
 const providerReconciliation_1 = require("../reconciliation/providerReconciliation");
 const reconciliationConfig_1 = require("../reconciliation/reconciliationConfig");

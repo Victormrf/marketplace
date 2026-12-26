@@ -3,7 +3,7 @@ import jwt from "jsonwebtoken";
 import { userRepository } from "../repositories/userRepository";
 import { normalizeEmail } from "../utils/email";
 import { InvalidCredentialsError } from "../utils/customErrors";
-import { requireJwtSecret } from "../utils/jwt";
+import { requireJwtSecret, SESSION_DURATION_SECONDS } from "../utils/jwt";
 
 export class AuthService {
   async login(email: unknown, password: unknown): Promise<string> {
@@ -19,6 +19,9 @@ export class AuthService {
     ) {
       throw new InvalidCredentialsError();
     }
-    return jwt.sign({ sub: user.id }, requireJwtSecret(), { expiresIn: "1h" });
+    return jwt.sign({ sub: user.id }, requireJwtSecret(), {
+      algorithm: "HS256",
+      expiresIn: SESSION_DURATION_SECONDS,
+    });
   }
 }
