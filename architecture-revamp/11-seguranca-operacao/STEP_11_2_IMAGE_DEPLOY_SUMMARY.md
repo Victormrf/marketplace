@@ -25,8 +25,8 @@ As variáveis de cada serviço estão em
   opcional do Prisma.
 - **Simulador no Render e no job de reconciliação:** os dois definem
   `PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION=true`. Sem isso nenhum sobe em produção,
-  porque não existe provider real. É coerente com o portfólio, mas **precisa da
-  confirmação do responsável**, já pedida no roteiro.
+  porque não existe provider real. **Confirmado pelo responsável em 26/12/2026** para
+  o portfólio, que não movimenta dinheiro real.
 - **Mascaramento nos workflows:** o GitHub só esconde o secret inteiro. Um passo
   mascara também host, usuário e senha da URL, que podem aparecer num erro do Prisma.
 - **Limite de upload do frontend:** 4 MiB (4.194.304 bytes), abaixo do corte de
