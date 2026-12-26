@@ -52,6 +52,7 @@ const events = [
   "delivery.publication.completed",
   "delivery.job.completed",
   "delivery.job.failed",
+  "delivery.status_job.failed",
   "delivery.queue.failed",
   "delivery.worker.started",
   "delivery.worker.stopped",
