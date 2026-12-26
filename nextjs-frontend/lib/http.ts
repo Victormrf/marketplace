@@ -9,6 +9,10 @@ export class ApiError extends Error {
   }
 }
 
+/** For a 413 without a message of its own, as the hosting platform answers. */
+export const PAYLOAD_TOO_LARGE_MESSAGE =
+  "O envio é grande demais. Imagens podem ter até 4 MB.";
+
 type JsonRequestOptions = RequestInit & {
   json?: unknown;
 };
@@ -41,14 +45,16 @@ export async function requestJson<T>(
     : await response.text().catch(() => "");
 
   if (!response.ok) {
+    const fallback =
+      response.status === 413 ? PAYLOAD_TOO_LARGE_MESSAGE : response.statusText;
     const message =
       typeof payload === "object" && payload !== null
         ? "error" in payload && typeof payload.error === "string"
           ? payload.error
           : "message" in payload && typeof payload.message === "string"
             ? payload.message
-            : response.statusText
-        : response.statusText;
+            : fallback
+        : fallback;
 
     throw new ApiError(response.status, message || "Request failed", payload);
   }

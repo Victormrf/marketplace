@@ -10,6 +10,8 @@
     "test:checkout": "node --experimental-strip-types --test tests/checkout-attempt.test.mjs",
     "test:dashboard": "node --test tests/seller-dashboard.test.mjs",
     "test:proxy": "node --test tests/route-proxy.test.mjs",
+    "test:upload": "node --test tests/image-upload.test.mjs",
+    "test:notice": "node --test tests/demo-notice.test.mjs",
     "e2e:prepare": "node scripts/run-e2e.mjs --prepare-only",
     "test:e2e": "node scripts/run-e2e.mjs",
     "test:e2e:safety": "node --test tests/e2e-safety.test.mjs",

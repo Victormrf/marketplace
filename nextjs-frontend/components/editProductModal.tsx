@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import { formatCurrency } from "@/lib/utils";
 import { ApiError } from "@/lib/http";
+import { imageSizeError } from "@/lib/image-upload";
 import { updateProduct, type ProductCategory } from "@/services/catalog";
 import type { ProductReadDto } from "@/types/product";
 import { Button } from "@/components/ui/button";
@@ -102,9 +103,15 @@ export function ProductModal({
     }
   }
 
-  function selectImage(file?: File) {
+  function selectImage(input: HTMLInputElement) {
+    const selected = input.files?.[0];
+    const sizeError = selected ? imageSizeError(selected) : null;
+    const file = sizeError ? undefined : selected;
+
+    if (sizeError) input.value = "";
     setImage(file);
     setImagePreview(file ? URL.createObjectURL(file) : null);
+    setError(sizeError);
   }
 
   const imageSource = imagePreview || product.image || "/placeholder.svg";
@@ -127,7 +134,7 @@ export function ProductModal({
                   id="product-image"
                   type="file"
                   accept="image/*"
-                  onChange={(event) => selectImage(event.target.files?.[0])}
+                  onChange={(event) => selectImage(event.target)}
                 />
               </div>
             )}

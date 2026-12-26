@@ -204,10 +204,13 @@ O exemplo está em
 | --- | --- | --- | --- | --- |
 | `BACKEND_API_URL` | Todos | — | Não | Endereço da API usado pelo servidor Next.js, em HTTP ou HTTPS |
 | `FRONTEND_PROXY_SECRET` | Vercel | — | **Sim** | O mesmo valor da API; acompanha o IP do visitante |
+| `NEXT_PUBLIC_DEMO_NOTICE` | — | `false` | Não | `true` mostra em todas as páginas que os pagamentos são simulados |
 
-As duas são lidas a cada requisição por `lib/server/route-proxy.ts`. Sem
+As duas primeiras são lidas a cada requisição por `lib/server/route-proxy.ts`. Sem
 `BACKEND_API_URL`, as rotas `/api` respondem 502. Não use o prefixo `NEXT_PUBLIC_`
 em nenhuma delas, porque ele as exporia no navegador.
+
+`NEXT_PUBLIC_DEMO_NOTICE` é lida no build: mudar o valor exige um build novo.
 
 ### IP do visitante
 
