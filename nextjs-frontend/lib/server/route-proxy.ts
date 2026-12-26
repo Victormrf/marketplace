@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { NextRequest, NextResponse } from "next/server";
 
 type ForwardableRequestHeader = "Idempotency-Key";
@@ -9,6 +10,9 @@ type ProxyOptions = {
   requestHeaders?: readonly ForwardableRequestHeader[];
   responseHeaders?: readonly ForwardableResponseHeader[];
 };
+
+/** The same minimum the API demands. */
+const MIN_PROXY_SECRET_LENGTH = 32;
 
 const responseHeadersToPreserve = ["Content-Type"] as const;
 
@@ -125,6 +129,22 @@ async function readRequestBody(
   return privateJsonResponse({ error: "Unsupported request content type" }, 415);
 }
 
+/**
+ * Tells the API who the visitor is, so each one has its own login quota. Only
+ * on Vercel, which sets x-vercel-forwarded-for itself; anywhere else a browser
+ * could forge that header, so nothing is sent.
+ */
+function setVisitorHeaders(request: NextRequest, headers: Headers): void {
+  if (process.env.VERCEL !== "1") return;
+
+  const secret = process.env.FRONTEND_PROXY_SECRET?.trim() ?? "";
+  const address = request.headers.get("x-vercel-forwarded-for")?.trim() ?? "";
+  if (secret.length < MIN_PROXY_SECRET_LENGTH || isIP(address) === 0) return;
+
+  headers.set("X-Client-IP", address);
+  headers.set("X-Proxy-Secret", secret);
+}
+
 export async function proxyBackendRequest(
   request: NextRequest,
   backendPath: string,
@@ -143,6 +163,8 @@ export async function proxyBackendRequest(
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }
+
+    setVisitorHeaders(request, headers);
 
     const body = await readRequestBody(request, headers);
     if (body instanceof NextResponse) return body;

@@ -360,10 +360,14 @@ máxima exigiria outra carga e outra autorização.
 
 | Rota | Identidade | Limite padrão por janela |
 | --- | --- | --- |
-| `POST /users/login` | IP do cliente (`req.ip`) | `RATE_LIMIT_LOGIN_MAX=10` |
-| `POST /users/register` (11.1B) | IP do cliente (`req.ip`) | `RATE_LIMIT_REGISTER_MAX=10` |
+| `POST /users/login` | IP do visitante (ver abaixo) | `RATE_LIMIT_LOGIN_MAX=10` |
+| `POST /users/register` (11.1B) | IP do visitante (ver abaixo) | `RATE_LIMIT_REGISTER_MAX=10` |
 | `POST /checkout` | `sub` do JWT | `RATE_LIMIT_CHECKOUT_MAX=20` |
 | `POST /orders/:orderId/payment-attempts` | `sub` do JWT | `RATE_LIMIT_PAYMENT_MAX=20` |
+
+  O IP do visitante é o `X-Client-IP` enviado pelo Next.js, quando acompanhado do
+  segredo certo, e `req.ip` nos demais casos (11.2). Detalhes em
+  [IP do visitante](ENVIRONMENT.md#ip-do-visitante).
 
   A janela é `RATE_LIMIT_WINDOW_MS` (padrão 60 000, de 1 000 a 3 600 000). Os
   limites vão de 1 a 10 000. Um valor inválido para o carregamento da API.

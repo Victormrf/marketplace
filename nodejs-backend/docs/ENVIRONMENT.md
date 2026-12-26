@@ -60,7 +60,8 @@ o cliente do banco.
   valores publicados no repositório (`PUBLIC_JWT_SECRETS` em `src/config/env.ts`).
   Fora de produção, a falta dele só gera um aviso.
 - **Rate limit** (API): `RATE_LIMIT_ENABLED=true` exige `TRUST_PROXY_HOPS` de pelo
-  menos 1. Sem isso, todos os clientes atrás do proxy dividiriam o mesmo contador.
+  menos 1 e `FRONTEND_PROXY_SECRET`. Sem o primeiro, todos os clientes atrás do
+  proxy dividiriam o mesmo contador; sem o segundo, todos os visitantes do frontend.
 - **Banco** (quem abre conexões): `DATABASE_URL` e limite de conexões explícito, em
   `DATABASE_CONNECTION_LIMIT` ou no `connection_limit` da URL.
 - **Simulador** (API e reconciliação): ver a seção seguinte.
@@ -95,6 +96,7 @@ serve em todos os ambientes.
 | `JWT_SECRET` | API | produção | — | **Sim** | Assina e confere a sessão; igual em todas as instâncias |
 | `CORS_ALLOWED_ORIGINS` | API | — | `http://localhost:3000`; nenhuma em produção | Não | Origens exatas separadas por vírgula |
 | `TRUST_PROXY_HOPS` | API | produção, com rate limit ligado | `0` | Não | Proxies confiáveis à frente da API (0–5) |
+| `FRONTEND_PROXY_SECRET` | API | produção, com rate limit ligado | — | **Sim** | Prova que o IP do visitante veio do Next.js; igual nos dois, com 32 caracteres ou mais |
 | `CLOUDINARY_CLOUD_NAME` | API | — | — | Não | Conta do Cloudinary; sem ela só o upload falha |
 | `CLOUDINARY_API_KEY` | API | — | — | **Sim** | Chave do Cloudinary |
 | `CLOUDINARY_API_SECRET` | API | — | — | **Sim** | Secret do Cloudinary |
@@ -153,6 +155,9 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 
 - **`JWT_SECRET` precisa ser igual em todas as instâncias**: um token emitido por
   uma é conferido pelas outras. Trocar o valor encerra todas as sessões.
+- **`FRONTEND_PROXY_SECRET` precisa ser igual na API e no Next.js.** Serve o mesmo
+  comando de geração, com outro valor. Se os dois diferirem, a API ignora o IP
+  enviado e conta os visitantes pelo endereço do servidor Next.js.
 - O token usa HS256 e dura 1 hora, o mesmo prazo do cookie da API. Os dois saem de
   `SESSION_DURATION_SECONDS`, em `src/utils/jwt.ts`.
 
@@ -198,6 +203,25 @@ O exemplo está em
 | Variável | Obrigatória em | Padrão | Secret | Para que serve |
 | --- | --- | --- | --- | --- |
 | `BACKEND_API_URL` | Todos | — | Não | Endereço da API usado pelo servidor Next.js, em HTTP ou HTTPS |
+| `FRONTEND_PROXY_SECRET` | Vercel | — | **Sim** | O mesmo valor da API; acompanha o IP do visitante |
 
-Ela é lida a cada requisição por `lib/server/route-proxy.ts`; sem ela, as rotas
-`/api` respondem 502. Não use o prefixo `NEXT_PUBLIC_`, que a exporia no navegador.
+As duas são lidas a cada requisição por `lib/server/route-proxy.ts`. Sem
+`BACKEND_API_URL`, as rotas `/api` respondem 502. Não use o prefixo `NEXT_PUBLIC_`
+em nenhuma delas, porque ele as exporia no navegador.
+
+### IP do visitante
+
+O navegador fala com o Next.js, e o Next.js fala com a API. Para a API, portanto,
+todos os visitantes chegam do mesmo endereço, e dividiriam a mesma cota de login e
+cadastro. Por isso o Next.js envia dois cabeçalhos:
+
+| Cabeçalho | Conteúdo |
+| --- | --- |
+| `X-Client-IP` | IP do visitante, lido de `x-vercel-forwarded-for`, que a Vercel define |
+| `X-Proxy-Secret` | `FRONTEND_PROXY_SECRET` |
+
+- **Só na Vercel** (`VERCEL=1`, definido por ela). Em qualquer outro lugar o
+  cabeçalho de origem poderia ser forjado, então nenhum dos dois é enviado.
+- A API usa `X-Client-IP` só com o segredo certo e um IP válido. Em qualquer outro
+  caso conta por `req.ip`, como antes.
+- Cabeçalhos com esses nomes enviados pelo navegador nunca são repassados.
