@@ -80,6 +80,10 @@ Exemplo fictício de conflito, sem mensagem bruta, chave ou fingerprint:
 {"timestamp":"2026-10-31T12:00:00.005Z","level":"warn","event":"http.completed","context":{"method":"POST","route":"/checkout/","status":409,"durationMs":42.5,"outcome":"finished","code":"HTTP_CONFLICT","requestId":"11bb22cc-3344-4567-8abc-1234567890ab"}}
 ```
 
+## Erros não tratados pelas rotas
+
+O middleware final (`src/middlewares/errorHandler.ts`) emite `http.error.unhandled` quando um erro chega ao Express sem resposta: JSON malformado, corpo grande demais, falha no upload ou exceção inesperada. O contexto tem só `method`, `status`, `code` e `requestId`; nunca mensagem original, stack ou corpo. O nível é `warn` para 4xx e `error` para 5xx. O `http.completed` da mesma requisição continua sendo emitido, com o mesmo `requestId`.
+
 ## Política de seleção e redação
 
 O código escolhe somente campos operacionais. O logger aplica defesa adicional por allowlist: descarta propriedades desconhecidas, objetos aninhados, campos de Error/Prisma/request e IDs de contexto fornecidos pelo chamador. Eventos e códigos também têm allowlists; números precisam ser finitos e não negativos. Rotas têm limite de 200 caracteres e formato restrito. Nenhum erro é serializado automaticamente: mensagem, stack e cause ficam fora da saída.

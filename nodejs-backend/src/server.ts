@@ -36,6 +36,7 @@ import { corsAllowedOrigins } from "./config/cors";
 import { instanceId, trustProxyHops } from "./config/instance";
 import { shutdownTimeoutMs } from "./config/shutdown";
 import { createRateLimitRuntime } from "./middlewares/rateLimit";
+import { errorHandler } from "./middlewares/errorHandler";
 import { securityHeaders } from "./middlewares/securityHeaders";
 
 export {
@@ -184,6 +185,8 @@ app.use("/dashboard", dashboardRoutes);
 app.use("/", deliveryRoutes);
 app.use("/inventory", inventoryRoutes);
 app.use("/checkout", checkoutRoutes);
+// After every route: whatever they did not handle ends here.
+app.use(errorHandler());
 
 const postgresCollector = createPostgresCollector(() =>
   readPostgresSnapshot(prisma),

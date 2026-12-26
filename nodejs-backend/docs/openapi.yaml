@@ -49,11 +49,12 @@
         "tags": ["Authentication"],
         "operationId": "login",
         "summary": "Autentica e define o cookie de sessão",
-        "description": "O JWT não é retornado no corpo. A resposta define o cookie token HttpOnly, com validade de 24 horas no cookie (o JWT expira em 1 hora). No navegador, o frontend usa sua ponte Next /api para transferir a sessão ao domínio do frontend; essa ponte não faz parte deste contrato.",
+        "description": "O JWT não é retornado no corpo. A resposta define o cookie token HttpOnly, com validade de 1 hora, a mesma do JWT. No navegador, o frontend usa sua ponte Next /api para transferir a sessão ao domínio do frontend; essa ponte não faz parte deste contrato.",
         "requestBody": { "$ref": "#/components/requestBodies/LoginInput" },
         "responses": {
           "200": { "description": "Autenticado; cookie token emitido", "headers": { "Set-Cookie": { "schema": { "type": "string" }, "description": "Cookie token HttpOnly; valor fictício omitido" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Message" }, "example": { "message": "User logged in successfully." } } } },
           "401": { "$ref": "#/components/responses/Unauthorized" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
       }
@@ -80,6 +81,7 @@
           "201": { "description": "Conta criada", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } } },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "409": { "$ref": "#/components/responses/Conflict" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
       }
@@ -210,6 +212,7 @@
           "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "$ref": "#/components/responses/NotFound" },
           "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/UploadTooLarge" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
       },
@@ -237,6 +240,7 @@
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "404": { "$ref": "#/components/responses/NotFound" },
+          "413": { "$ref": "#/components/responses/UploadTooLarge" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
       }
@@ -319,7 +323,7 @@
       },
       "post": {
         "tags": ["Catalog"], "operationId": "createProduct", "summary": "Seller cria produto e Inventory inicial", "description": "Somente SELLER ativo. sellerId é sempre derivado da sessão. Envie imagem como arquivo image multipart ou como URL/texto image no JSON. Estoque não é criado por esse payload.", "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }], "requestBody": { "$ref": "#/components/requestBodies/ProductCreateInput" },
-        "responses": { "201": { "description": "Produto criado", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Product" } } } }, "400": { "$ref": "#/components/responses/BadRequest" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "409": { "$ref": "#/components/responses/Conflict" }, "500": { "$ref": "#/components/responses/InternalError" } }
+        "responses": { "201": { "description": "Produto criado", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Product" } } } }, "400": { "$ref": "#/components/responses/BadRequest" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "409": { "$ref": "#/components/responses/Conflict" }, "413": { "$ref": "#/components/responses/UploadTooLarge" }, "500": { "$ref": "#/components/responses/InternalError" } }
       }
     },
     "/products/search": {
@@ -347,7 +351,7 @@
       },
       "put": {
         "tags": ["Catalog"], "operationId": "updateProduct", "summary": "Atualiza produto pertencente ao seller autenticado", "description": "Somente seller proprietário. Aceita JSON ou multipart/form-data, whitelist de campos de catálogo e imagem; estoque não é alterado aqui.", "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }], "parameters": [{ "name": "productIds", "in": "path", "required": true, "description": "Use o ID único do produto", "schema": { "type": "string", "format": "uuid" } }], "requestBody": { "$ref": "#/components/requestBodies/ProductUpdateInput" },
-        "responses": { "200": { "description": "Produto atualizado", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Product" } } } }, "400": { "$ref": "#/components/responses/BadRequest" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "$ref": "#/components/responses/Conflict" }, "500": { "$ref": "#/components/responses/InternalError" } }
+        "responses": { "200": { "description": "Produto atualizado", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Product" } } } }, "400": { "$ref": "#/components/responses/BadRequest" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "$ref": "#/components/responses/Conflict" }, "413": { "$ref": "#/components/responses/UploadTooLarge" }, "500": { "$ref": "#/components/responses/InternalError" } }
       },
       "delete": {
         "tags": ["Catalog"], "operationId": "deactivateProduct", "summary": "Desativa logicamente produto do seller autenticado", "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }], "parameters": [{ "name": "productIds", "in": "path", "required": true, "description": "Use o ID único do produto", "schema": { "type": "string", "format": "uuid" } }],
@@ -407,7 +411,7 @@
     "/checkout": {
       "post": {
         "tags": ["Checkout"], "operationId": "checkout", "summary": "Converte o carrinho ativo em pedido e reserva estoque", "description": "Uma transação cria Order, SellerOrders, snapshots, reservas e movimentos e converte o Cart. Envie somente addressId no body; customer, carrinho, produtos, quantidades, sellers, preços e totais são determinados pelo backend. Idempotency-Key é obrigatória, trim, não vazia, máximo 255. O fingerprint considera addressId. Chave repetida com mesmo payload e concluída devolve o JSON persistido (200, Idempotency-Replayed: true); execução original retorna 201. Chave em PROCESSING ou payload divergente retorna 409. Falhas transacionais fazem rollback da chave e do pedido.", "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }], "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 255 } }], "requestBody": { "$ref": "#/components/requestBodies/CheckoutInput" },
-        "responses": { "201": { "description": "Checkout criado", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutResult" } } } }, "200": { "description": "Replay idempotente do resultado persistido", "headers": { "Idempotency-Replayed": { "schema": { "type": "string", "enum": ["true"] } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutResult" } } } }, "400": { "$ref": "#/components/responses/BadRequest" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "description": "Carrinho vazio/estoque insuficiente, chave em PROCESSING, chave reutilizada com outro addressId ou outro conflito", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" }, "examples": { "processing": { "value": { "error": "Idempotency key is processing" } }, "stock": { "value": { "error": "Cart stock is insufficient" } } } } } }, "500": { "$ref": "#/components/responses/InternalError" } }
+        "responses": { "201": { "description": "Checkout criado", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutResult" } } } }, "200": { "description": "Replay idempotente do resultado persistido", "headers": { "Idempotency-Replayed": { "schema": { "type": "string", "enum": ["true"] } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutResult" } } } }, "400": { "$ref": "#/components/responses/BadRequest" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "description": "Carrinho vazio/estoque insuficiente, chave em PROCESSING, chave reutilizada com outro addressId ou outro conflito", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" }, "examples": { "processing": { "value": { "error": "Idempotency key is processing" } }, "stock": { "value": { "error": "Cart stock is insufficient" } } } } } }, "429": { "$ref": "#/components/responses/TooManyRequests" }, "500": { "$ref": "#/components/responses/InternalError" } }
       }
     },
     "/orders": {
@@ -443,7 +447,7 @@
     "/orders/{orderId}/payment-attempts": {
       "post": {
         "tags": ["Payments"], "operationId": "createPaymentAttempt", "summary": "Cria tentativa de cobrança integral", "description": "Somente customer proprietário. Body aceita somente method. Backend define valor como Order.totalInCents, currency, provider, referência e status. Uma tentativa ativa ou capturada impede outra; FAILED/CANCELLED permitem retry integral. Provider padrão é simulador determinístico e é chamado fora da transação. Erro definitivo pode persistir FAILED; resultado desconhecido mantém CREATED e bloqueia retry; respostas do provider podem gerar 500 sem concluir pagamento.", "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/OrderId" }], "requestBody": { "$ref": "#/components/requestBodies/PaymentAttemptInput" },
-        "responses": { "201": { "description": "Tentativa iniciada; isso não significa pagamento capturado", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PaymentAttempt" } } } }, "400": { "$ref": "#/components/responses/BadRequest" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "$ref": "#/components/responses/Conflict" }, "500": { "$ref": "#/components/responses/InternalError" } }
+        "responses": { "201": { "description": "Tentativa iniciada; isso não significa pagamento capturado", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PaymentAttempt" } } } }, "400": { "$ref": "#/components/responses/BadRequest" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "$ref": "#/components/responses/Conflict" }, "429": { "$ref": "#/components/responses/TooManyRequests" }, "500": { "$ref": "#/components/responses/InternalError" } }
       },
       "get": {
         "tags": ["Payments"], "operationId": "listPaymentAttempts", "summary": "Lista tentativas da Order", "description": "Customer proprietário ou ADMIN. page=1, limit=20, máximo 100. Filtros status, method, createdFrom e createdTo; createdTo é inclusivo.", "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/OrderId" }, { "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/Limit" }, { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/PaymentAttemptStatus" } }, { "name": "method", "in": "query", "schema": { "$ref": "#/components/schemas/PaymentMethod" } }, { "$ref": "#/components/parameters/CreatedFrom" }, { "$ref": "#/components/parameters/CreatedTo" }],
@@ -795,6 +799,8 @@
       "Forbidden": { "description": "Role ou ownership sem permissão; { error: string } ou { message: string } conforme middleware/controller", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } } },
       "NotFound": { "description": "Recurso ausente ou fora do ownership quando o endpoint oculta sua existência", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } } },
       "Conflict": { "description": "Conflito de estado, unicidade, estoque ou concorrência", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } } },
+      "UploadTooLarge": { "description": "Arquivo acima de 5 MiB; { error: string }", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" }, "example": { "error": "File too large" } } } },
+      "TooManyRequests": { "description": "Limite de requisições atingido; só ocorre com RATE_LIMIT_ENABLED=true", "headers": { "Retry-After": { "schema": { "type": "integer", "minimum": 1 }, "description": "Segundos até a janela atual terminar" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" }, "example": { "error": "Too many requests" } } } },
       "InternalError": { "description": "Falha não classificada; pode ser { message: string } ou { error: string }", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } } } },
       "NoContent": { "description": "Operação concluída sem corpo" }
     },
