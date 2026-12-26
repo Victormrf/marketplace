@@ -14,9 +14,9 @@ valida ao subir. O frontend está em [Frontend](#frontend).
 | `test` | [`.env.test.example`](../.env.test.example) | Testes automatizados e bancos descartáveis |
 | `production` | [`.env.production.example`](../.env.production.example) | Produção e homologação |
 
-O único arquivo lido pela aplicação é `nodejs-backend/.env`, ignorado pelo git.
-Copie o exemplo para esse nome: `.env.production` ou `.env.test` não são lidos
-nem ignorados pelo git.
+O único arquivo lido pela aplicação é `nodejs-backend/.env`. Copie o exemplo para
+esse nome: `.env.production` ou `.env.test` não são lidos. O git ignora todos os
+arquivos `.env*` do backend, exceto os exemplos (`.env*.example`).
 
 Um valor já definido no processo sempre vence o do arquivo, mesmo vazio.
 
@@ -105,6 +105,7 @@ serve em todos os ambientes.
 | `RATE_LIMIT_KEY_PREFIX` | API | — | `mkt:rl` | Não | Prefixo dos contadores |
 | `RATE_LIMIT_WINDOW_MS` | API | — | `60000` | Não | Janela do contador (1000–3600000) |
 | `RATE_LIMIT_LOGIN_MAX` | API | — | `10` | Não | Logins por IP em cada janela |
+| `RATE_LIMIT_REGISTER_MAX` | API | — | `10` | Não | Cadastros por IP em cada janela |
 | `RATE_LIMIT_CHECKOUT_MAX` | API | — | `20` | Não | Checkouts por usuário em cada janela |
 | `RATE_LIMIT_PAYMENT_MAX` | API | — | `20` | Não | Tentativas de pagamento por usuário em cada janela |
 | `DELIVERY_REDIS_URL` | Fila; API confere que não é o Redis do rate limit | fila: todos | — | **Sim** (senha) | Redis da fila de deliveries |

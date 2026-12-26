@@ -5,6 +5,7 @@ import { ValidationError } from "../utils/customErrors";
 export const DEFAULT_RATE_LIMIT_PREFIX = "mkt:rl";
 export const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
 export const DEFAULT_RATE_LIMIT_LOGIN_MAX = 10;
+export const DEFAULT_RATE_LIMIT_REGISTER_MAX = 10;
 export const DEFAULT_RATE_LIMIT_CHECKOUT_MAX = 20;
 export const DEFAULT_RATE_LIMIT_PAYMENT_MAX = 20;
 export const RATE_LIMIT_COMMAND_TIMEOUT_MS = 75;
@@ -126,6 +127,13 @@ export function rateLimitConfig(
         "RATE_LIMIT_LOGIN_MAX",
         env.RATE_LIMIT_LOGIN_MAX,
         DEFAULT_RATE_LIMIT_LOGIN_MAX,
+        1,
+        10_000,
+      ),
+      register: boundedInteger(
+        "RATE_LIMIT_REGISTER_MAX",
+        env.RATE_LIMIT_REGISTER_MAX,
+        DEFAULT_RATE_LIMIT_REGISTER_MAX,
         1,
         10_000,
       ),

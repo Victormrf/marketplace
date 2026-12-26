@@ -1,11 +1,12 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.RATE_LIMIT_COMMAND_TIMEOUT_MS = exports.DEFAULT_RATE_LIMIT_PAYMENT_MAX = exports.DEFAULT_RATE_LIMIT_CHECKOUT_MAX = exports.DEFAULT_RATE_LIMIT_LOGIN_MAX = exports.DEFAULT_RATE_LIMIT_WINDOW_MS = exports.DEFAULT_RATE_LIMIT_PREFIX = void 0;
+exports.RATE_LIMIT_COMMAND_TIMEOUT_MS = exports.DEFAULT_RATE_LIMIT_PAYMENT_MAX = exports.DEFAULT_RATE_LIMIT_CHECKOUT_MAX = exports.DEFAULT_RATE_LIMIT_REGISTER_MAX = exports.DEFAULT_RATE_LIMIT_LOGIN_MAX = exports.DEFAULT_RATE_LIMIT_WINDOW_MS = exports.DEFAULT_RATE_LIMIT_PREFIX = void 0;
 exports.rateLimitConfig = rateLimitConfig;
 const customErrors_1 = require("../utils/customErrors");
 exports.DEFAULT_RATE_LIMIT_PREFIX = "mkt:rl";
 exports.DEFAULT_RATE_LIMIT_WINDOW_MS = 60000;
 exports.DEFAULT_RATE_LIMIT_LOGIN_MAX = 10;
+exports.DEFAULT_RATE_LIMIT_REGISTER_MAX = 10;
 exports.DEFAULT_RATE_LIMIT_CHECKOUT_MAX = 20;
 exports.DEFAULT_RATE_LIMIT_PAYMENT_MAX = 20;
 exports.RATE_LIMIT_COMMAND_TIMEOUT_MS = 75;
@@ -74,6 +75,7 @@ function rateLimitConfig(env = process.env) {
         windowMs: boundedInteger("RATE_LIMIT_WINDOW_MS", env.RATE_LIMIT_WINDOW_MS, exports.DEFAULT_RATE_LIMIT_WINDOW_MS, 1000, 3600000),
         limits: {
             login: boundedInteger("RATE_LIMIT_LOGIN_MAX", env.RATE_LIMIT_LOGIN_MAX, exports.DEFAULT_RATE_LIMIT_LOGIN_MAX, 1, 10000),
+            register: boundedInteger("RATE_LIMIT_REGISTER_MAX", env.RATE_LIMIT_REGISTER_MAX, exports.DEFAULT_RATE_LIMIT_REGISTER_MAX, 1, 10000),
             checkout: boundedInteger("RATE_LIMIT_CHECKOUT_MAX", env.RATE_LIMIT_CHECKOUT_MAX, exports.DEFAULT_RATE_LIMIT_CHECKOUT_MAX, 1, 10000),
             payment_attempt: boundedInteger("RATE_LIMIT_PAYMENT_MAX", env.RATE_LIMIT_PAYMENT_MAX, exports.DEFAULT_RATE_LIMIT_PAYMENT_MAX, 1, 10000),
         },

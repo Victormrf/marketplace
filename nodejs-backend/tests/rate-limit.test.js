@@ -135,6 +135,7 @@ test("an enabled configuration uses the cache Redis with defaults", () => {
   assert.equal(config.windowMs, 60_000);
   assert.deepEqual(config.limits, {
     login: 10,
+    register: 10,
     checkout: 20,
     payment_attempt: 20,
   });
@@ -152,6 +153,9 @@ test("invalid configuration is refused", () => {
     { ...base, RATE_LIMIT_WINDOW_MS: "999" },
     { ...base, RATE_LIMIT_WINDOW_MS: "3600001" },
     { ...base, RATE_LIMIT_LOGIN_MAX: "0" },
+    { ...base, RATE_LIMIT_REGISTER_MAX: "0" },
+    { ...base, RATE_LIMIT_REGISTER_MAX: "10001" },
+    { ...base, RATE_LIMIT_REGISTER_MAX: "ten" },
     { ...base, RATE_LIMIT_CHECKOUT_MAX: "abc" },
     { ...base, RATE_LIMIT_PAYMENT_MAX: "10001" },
     // The delivery queue Redis is never used for rate limiting.
@@ -329,7 +333,7 @@ test("a failing store lets requests through with a metric and a throttled log", 
   assert.equal(timeouts.lines[0].context.code, "RATE_LIMIT_TIMEOUT");
 });
 
-test("the runtime builds the three limiters on one shared store", async () => {
+test("the runtime builds the limiters on one shared store", async () => {
   const store = memoryStore();
   const runtime = createRateLimitRuntime(
     rateLimitConfig({
@@ -345,6 +349,54 @@ test("the runtime builds the three limiters on one shared store", async () => {
   assert.equal((await run(runtime.login, request())).res.statusCode, 429);
   assert.match(store.calls[0].key, /^mkt:rl:v1:login:/);
   await runtime.close();
+});
+
+test("registration is counted by address, apart from the login", async () => {
+  const store = memoryStore();
+  const runtime = createRateLimitRuntime(
+    rateLimitConfig({
+      RATE_LIMIT_ENABLED: "true",
+      CACHE_REDIS_URL: CACHE,
+      RATE_LIMIT_LOGIN_MAX: "1",
+      RATE_LIMIT_REGISTER_MAX: "2",
+    }),
+    store,
+  );
+
+  assert.equal((await run(runtime.login, request())).passed, true);
+  assert.equal((await run(runtime.login, request())).res.statusCode, 429);
+
+  assert.equal((await run(runtime.register, request())).passed, true);
+  assert.equal((await run(runtime.register, request())).passed, true);
+
+  const { passed, res } = await run(runtime.register, request());
+
+  assert.equal(passed, false);
+  assert.equal(res.statusCode, 429);
+  assert.deepEqual(res.body, { error: "Too many requests" });
+  assert.ok(Number(res.headers["Retry-After"]) >= 1);
+  assert.match(store.calls.at(-1).key, /^mkt:rl:v1:register:/);
+
+  // Another address is not affected.
+  assert.equal(
+    (await run(runtime.register, request("198.51.100.8"))).passed,
+    true,
+  );
+  await runtime.close();
+});
+
+test("registration passes while the store is unavailable", async () => {
+  const runtime = createRateLimitRuntime(
+    rateLimitConfig({
+      RATE_LIMIT_ENABLED: "true",
+      CACHE_REDIS_URL: CACHE,
+      RATE_LIMIT_REGISTER_MAX: "1",
+    }),
+    failingStore(),
+  );
+
+  assert.equal((await run(runtime.register, request())).passed, true);
+  assert.equal((await run(runtime.register, request())).passed, true);
 });
 
 // --- Pool exhausted (P2024) -----------------------------------------------------

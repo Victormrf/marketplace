@@ -163,6 +163,7 @@ app.use(cookieParser());
 if (rateLimits.enabled) {
   // Before the routers, so a blocked request never reaches the handler.
   app.post("/users/login", rateLimits.login);
+  app.post("/users/register", rateLimits.register);
   app.post("/checkout", rateLimits.checkout);
   app.post("/orders/:orderId/payment-attempts", rateLimits.paymentAttempt);
 }
