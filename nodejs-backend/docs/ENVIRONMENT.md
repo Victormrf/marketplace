@@ -228,3 +228,62 @@ cadastro. Por isso o Next.js envia dois cabeçalhos:
 - A API usa `X-Client-IP` só com o segredo certo e um IP válido. Em qualquer outro
   caso conta por `req.ip`, como antes.
 - Cabeçalhos com esses nomes enviados pelo navegador nunca são repassados.
+
+## Deploy: variáveis de cada serviço
+
+O que definir em cada plataforma. Os valores nunca entram no repositório.
+
+**Render (API).** O [`render.yaml`](../../render.yaml) já traz as fixas e gera o
+`JWT_SECRET`. Faltam estas, preenchidas no painel:
+
+| Variável | Observação |
+| --- | --- |
+| `DATABASE_URL` | Neon **com pool** (host com `-pooler`), com `pgbouncer=true` e `connect_timeout=15` |
+| `CACHE_REDIS_URL` | Upstash, com `rediss://` |
+| `FRONTEND_PROXY_SECRET` | O mesmo valor da Vercel |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Sem elas, só o upload falha |
+
+**Vercel (frontend).** A pasta do projeto é `nextjs-frontend`.
+
+| Variável | Observação |
+| --- | --- |
+| `BACKEND_API_URL` | Endereço `https://` da API no Render |
+| `FRONTEND_PROXY_SECRET` | O mesmo valor do Render |
+| `NEXT_PUBLIC_DEMO_NOTICE` | `true`; é lida no build |
+
+**GitHub Actions.** Os secrets ficam no environment `production`; a variável, no
+repositório.
+
+| Nome | Tipo | Observação |
+| --- | --- | --- |
+| `MIGRATION_DATABASE_URL` | Secret | Neon por conexão **direta**, sem `-pooler` nem `pgbouncer=true` |
+| `DATABASE_URL` | Secret | A mesma URL com pool do Render, usada pelos jobs |
+| `SCHEDULED_JOBS_ENABLED` | Variável | `true` liga o agendamento; a execução manual não depende dela |
+
+A migration precisa da conexão direta porque o Prisma usa um advisory lock de
+sessão, que o pool em modo de transação não garante.
+
+## Imagem do backend
+
+O [`Dockerfile`](../Dockerfile) gera uma imagem só. O comando define o processo:
+
+| Processo | Comando |
+| --- | --- |
+| API (padrão) | `node dist/server.js` |
+| Migration | `./node_modules/.bin/prisma migrate deploy` |
+| Avanço de deliveries | `node dist/jobs/deliveryStatusUpdater.js` |
+| Reconciliação | `node dist/jobs/providerReconciliationJob.js` |
+| Worker de progressão | `node dist/jobs/deliveryQueueWorker.js` |
+| Worker de descoberta | `node dist/jobs/deliveryDiscoveryRunner.js worker` |
+| Configurar descoberta | `node dist/jobs/deliveryDiscoveryRunner.js configure` |
+
+Para subir banco, migration e API localmente, na raiz do repositório, com
+`APP_POSTGRES_PASSWORD`, `APP_JWT_SECRET` e `APP_FRONTEND_PROXY_SECRET` definidas no
+terminal (o comando da seção [Secrets](#secrets) gera cada valor):
+
+```powershell
+docker compose -f docker-compose.app.yml up --build --wait
+```
+
+A API responde em `http://127.0.0.1:8070`. O banco fica em memória e some com o
+container.
