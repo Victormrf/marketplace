@@ -361,6 +361,7 @@ máxima exigiria outra carga e outra autorização.
 | Rota | Identidade | Limite padrão por janela |
 | --- | --- | --- |
 | `POST /users/login` | IP do cliente (`req.ip`) | `RATE_LIMIT_LOGIN_MAX=10` |
+| `POST /users/register` (11.1B) | IP do cliente (`req.ip`) | `RATE_LIMIT_REGISTER_MAX=10` |
 | `POST /checkout` | `sub` do JWT | `RATE_LIMIT_CHECKOUT_MAX=20` |
 | `POST /orders/:orderId/payment-attempts` | `sub` do JWT | `RATE_LIMIT_PAYMENT_MAX=20` |
 

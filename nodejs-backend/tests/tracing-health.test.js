@@ -12,6 +12,7 @@ let tracing;
 let health;
 let records = [];
 let payloads = [];
+let deliveries = [];
 let exporterFails = false;
 let db;
 
@@ -40,6 +41,11 @@ test.before(async () => {
       body += chunk;
     }
     payloads.push(JSON.parse(body));
+    deliveries.push({
+      method: req.method,
+      path: req.url,
+      contentType: req.headers["content-type"],
+    });
     res.writeHead(exporterFails ? 400 : 200, {
       "Content-Type": "application/json",
     });
@@ -169,6 +175,30 @@ test("concurrent collection requests have isolated real operation trees and corr
   ]) {
     assert.ok(!serialized.includes(secret));
   }
+});
+
+test("a span reaches the OTLP/HTTP receiver with the service resource", async () => {
+  payloads = [];
+  deliveries = [];
+  tracing.catalogTracer.startSpan("test.delivery").end();
+  await flush();
+
+  assert.deepEqual(deliveries, [
+    {
+      method: "POST",
+      path: "/v1/traces",
+      contentType: "application/json",
+    },
+  ]);
+  assert.deepEqual(
+    spans().map((span) => span.name),
+    ["test.delivery"],
+  );
+
+  const { attributes } = payloads[0].resourceSpans[0].resource;
+  const service = attributes.find(({ key }) => key === "service.name");
+
+  assert.equal(service.value.stringValue, "marketplace-api");
 });
 
 test("metrics and health are not traced", async () => {

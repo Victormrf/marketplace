@@ -12,7 +12,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.tokenSubjectIdentity = exports.clientAddressIdentity = exports.RATE_LIMIT_FAILURE_LOG_INTERVAL_MS = exports.rateLimitConfig = exports.RATE_LIMIT_COMMAND_TIMEOUT_MS = exports.DEFAULT_RATE_LIMIT_WINDOW_MS = exports.DEFAULT_RATE_LIMIT_PREFIX = exports.DEFAULT_RATE_LIMIT_PAYMENT_MAX = exports.DEFAULT_RATE_LIMIT_LOGIN_MAX = exports.DEFAULT_RATE_LIMIT_CHECKOUT_MAX = void 0;
+exports.tokenSubjectIdentity = exports.clientAddressIdentity = exports.RATE_LIMIT_FAILURE_LOG_INTERVAL_MS = exports.rateLimitConfig = exports.RATE_LIMIT_COMMAND_TIMEOUT_MS = exports.DEFAULT_RATE_LIMIT_WINDOW_MS = exports.DEFAULT_RATE_LIMIT_REGISTER_MAX = exports.DEFAULT_RATE_LIMIT_PREFIX = exports.DEFAULT_RATE_LIMIT_PAYMENT_MAX = exports.DEFAULT_RATE_LIMIT_LOGIN_MAX = exports.DEFAULT_RATE_LIMIT_CHECKOUT_MAX = void 0;
 exports.createRedisRateLimitStore = createRedisRateLimitStore;
 exports.rateLimitKey = rateLimitKey;
 exports.createRateLimiter = createRateLimiter;
@@ -29,6 +29,7 @@ Object.defineProperty(exports, "DEFAULT_RATE_LIMIT_CHECKOUT_MAX", { enumerable: 
 Object.defineProperty(exports, "DEFAULT_RATE_LIMIT_LOGIN_MAX", { enumerable: true, get: function () { return rateLimitConfig_2.DEFAULT_RATE_LIMIT_LOGIN_MAX; } });
 Object.defineProperty(exports, "DEFAULT_RATE_LIMIT_PAYMENT_MAX", { enumerable: true, get: function () { return rateLimitConfig_2.DEFAULT_RATE_LIMIT_PAYMENT_MAX; } });
 Object.defineProperty(exports, "DEFAULT_RATE_LIMIT_PREFIX", { enumerable: true, get: function () { return rateLimitConfig_2.DEFAULT_RATE_LIMIT_PREFIX; } });
+Object.defineProperty(exports, "DEFAULT_RATE_LIMIT_REGISTER_MAX", { enumerable: true, get: function () { return rateLimitConfig_2.DEFAULT_RATE_LIMIT_REGISTER_MAX; } });
 Object.defineProperty(exports, "DEFAULT_RATE_LIMIT_WINDOW_MS", { enumerable: true, get: function () { return rateLimitConfig_2.DEFAULT_RATE_LIMIT_WINDOW_MS; } });
 Object.defineProperty(exports, "RATE_LIMIT_COMMAND_TIMEOUT_MS", { enumerable: true, get: function () { return rateLimitConfig_2.RATE_LIMIT_COMMAND_TIMEOUT_MS; } });
 Object.defineProperty(exports, "rateLimitConfig", { enumerable: true, get: function () { return rateLimitConfig_2.rateLimitConfig; } });
@@ -149,12 +150,13 @@ function createRateLimiter(options) {
     });
 }
 const passThrough = (_req, _res, next) => next();
-/** Builds the three limiters from the configuration; all pass through when disabled. */
+/** Builds the limiters from the configuration; all pass through when disabled. */
 function createRateLimitRuntime(config = (0, rateLimitConfig_1.rateLimitConfig)(), store) {
     if (!config.enabled) {
         return {
             enabled: false,
             login: passThrough,
+            register: passThrough,
             checkout: passThrough,
             paymentAttempt: passThrough,
             close: () => __awaiter(this, void 0, void 0, function* () { return undefined; }),
@@ -172,6 +174,7 @@ function createRateLimitRuntime(config = (0, rateLimitConfig_1.rateLimitConfig)(
     return {
         enabled: true,
         login: limiter("login", exports.clientAddressIdentity),
+        register: limiter("register", exports.clientAddressIdentity),
         checkout: limiter("checkout", exports.tokenSubjectIdentity),
         paymentAttempt: limiter("payment_attempt", exports.tokenSubjectIdentity),
         close: () => shared.close(),

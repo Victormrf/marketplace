@@ -17,6 +17,7 @@ export {
   DEFAULT_RATE_LIMIT_LOGIN_MAX,
   DEFAULT_RATE_LIMIT_PAYMENT_MAX,
   DEFAULT_RATE_LIMIT_PREFIX,
+  DEFAULT_RATE_LIMIT_REGISTER_MAX,
   DEFAULT_RATE_LIMIT_WINDOW_MS,
   RATE_LIMIT_COMMAND_TIMEOUT_MS,
   rateLimitConfig,
@@ -193,6 +194,7 @@ export function createRateLimiter(options: RateLimiterOptions): RequestHandler {
 export type RateLimitRuntime = {
   enabled: boolean;
   login: RequestHandler;
+  register: RequestHandler;
   checkout: RequestHandler;
   paymentAttempt: RequestHandler;
   close(): Promise<void>;
@@ -200,7 +202,7 @@ export type RateLimitRuntime = {
 
 const passThrough: RequestHandler = (_req, _res, next) => next();
 
-/** Builds the three limiters from the configuration; all pass through when disabled. */
+/** Builds the limiters from the configuration; all pass through when disabled. */
 export function createRateLimitRuntime(
   config: RateLimitConfig = rateLimitConfig(),
   store?: RateLimitStore,
@@ -209,6 +211,7 @@ export function createRateLimitRuntime(
     return {
       enabled: false,
       login: passThrough,
+      register: passThrough,
       checkout: passThrough,
       paymentAttempt: passThrough,
       close: async () => undefined,
@@ -229,6 +232,7 @@ export function createRateLimitRuntime(
   return {
     enabled: true,
     login: limiter("login", clientAddressIdentity),
+    register: limiter("register", clientAddressIdentity),
     checkout: limiter("checkout", tokenSubjectIdentity),
     paymentAttempt: limiter("payment_attempt", tokenSubjectIdentity),
     close: () => shared.close(),

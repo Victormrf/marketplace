@@ -38,6 +38,7 @@ const INSTANCE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const levels = { debug: 10, info: 20, warn: 30, error: 40 };
 const events = [
     "http.completed",
+    "http.error.unhandled",
     "checkout.created",
     "checkout.replayed",
     "checkout.conflict",

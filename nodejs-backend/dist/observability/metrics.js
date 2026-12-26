@@ -41,7 +41,12 @@ exports.RECONCILIATION_RESULTS = [
     "error",
     "stale_manual_review",
 ];
-exports.RATE_LIMIT_ROUTES = ["login", "checkout", "payment_attempt"];
+exports.RATE_LIMIT_ROUTES = [
+    "login",
+    "register",
+    "checkout",
+    "payment_attempt",
+];
 exports.RATE_LIMIT_OUTCOMES = ["allowed", "blocked", "error"];
 // Instrumentation is best effort and never changes a business response.
 function safely(operation) {

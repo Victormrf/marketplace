@@ -49,6 +49,7 @@ const NGINX_CONTAINER = "marketplace-api-lb-nginx-1";
 const APPLICATION_NAME = `mkt-lb-test-${randomBytes(4).toString("hex")}`;
 const CONNECTION_LIMIT = 4;
 const LOGIN_MAX = 5;
+const REGISTER_MAX = 3;
 const WINDOW_MS = 60_000;
 const JWT_SECRET = randomBytes(32).toString("hex");
 const RATE_LIMIT_PREFIX = `test:rl:${randomBytes(4).toString("hex")}`;
@@ -297,6 +298,7 @@ function instanceEnvironment(extra = {}) {
     RATE_LIMIT_KEY_PREFIX: RATE_LIMIT_PREFIX,
     RATE_LIMIT_WINDOW_MS: String(WINDOW_MS),
     RATE_LIMIT_LOGIN_MAX: String(LOGIN_MAX),
+    RATE_LIMIT_REGISTER_MAX: String(REGISTER_MAX),
     ...extra,
   };
 
@@ -790,6 +792,37 @@ test("the login limit is one counter shared by every instance", async () => {
   }
 
   assert.equal(viaBalancer.at(-1), 429, viaBalancer.join());
+});
+
+test("the registration limit is shared and apart from the login", async () => {
+  await avoidWindowEdge();
+
+  const client = {
+    "X-Forwarded-For": `203.0.113.${10 + Math.floor(Math.random() * 200)}`,
+  };
+  const statuses = [];
+
+  for (let index = 0; index < REGISTER_MAX + 1; index += 1) {
+    const port = PORTS[index % PORTS.length];
+    // An empty body is refused by the validation, so no account is created.
+    const response = await fetch(`http://127.0.0.1:${port}/users/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...client },
+      body: "{}",
+    });
+
+    statuses.push(response.status);
+  }
+
+  assert.deepEqual(statuses, [...Array(REGISTER_MAX).fill(400), 429]);
+
+  const loginResponse = await login(
+    `http://127.0.0.1:${PORTS[0]}`,
+    "wrong-password",
+    client,
+  );
+
+  assert.equal(loginResponse.status, 401);
 });
 
 test("rate limiting fails open while the cache Redis is down", async () => {

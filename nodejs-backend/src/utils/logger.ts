@@ -39,6 +39,7 @@ const levels = { debug: 10, info: 20, warn: 30, error: 40 };
 type LogLevel = keyof typeof levels;
 const events = [
   "http.completed",
+  "http.error.unhandled",
   "checkout.created",
   "checkout.replayed",
   "checkout.conflict",

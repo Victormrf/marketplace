@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { CloudinaryStorage } from "multer-storage-cloudinary";
 import multer from "multer";
 import cloudinary from "./cloudinary";
+import { CloudinaryStorage } from "./cloudinaryStorage";
 
 export const MAX_UPLOAD_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_UPLOAD_FILES = 1;
@@ -16,10 +16,9 @@ export function uploadParams(folder: string) {
 }
 
 export function createMulterStorage(folder: string) {
-  const storage = new CloudinaryStorage({
-    cloudinary,
-    params: async () => uploadParams(folder),
-  });
+  const storage = new CloudinaryStorage(cloudinary.uploader, () =>
+    uploadParams(folder),
+  );
 
   return multer({
     storage,

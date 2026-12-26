@@ -56,7 +56,12 @@ export const RECONCILIATION_RESULTS = [
   "stale_manual_review",
 ] as const;
 
-export const RATE_LIMIT_ROUTES = ["login", "checkout", "payment_attempt"] as const;
+export const RATE_LIMIT_ROUTES = [
+  "login",
+  "register",
+  "checkout",
+  "payment_attempt",
+] as const;
 export const RATE_LIMIT_OUTCOMES = ["allowed", "blocked", "error"] as const;
 
 export type RateLimitRoute = (typeof RATE_LIMIT_ROUTES)[number];

@@ -36,6 +36,7 @@ import { corsAllowedOrigins } from "./config/cors";
 import { instanceId, trustProxyHops } from "./config/instance";
 import { shutdownTimeoutMs } from "./config/shutdown";
 import { createRateLimitRuntime } from "./middlewares/rateLimit";
+import { errorHandler } from "./middlewares/errorHandler";
 import { securityHeaders } from "./middlewares/securityHeaders";
 
 export {
@@ -163,6 +164,7 @@ app.use(cookieParser());
 if (rateLimits.enabled) {
   // Before the routers, so a blocked request never reaches the handler.
   app.post("/users/login", rateLimits.login);
+  app.post("/users/register", rateLimits.register);
   app.post("/checkout", rateLimits.checkout);
   app.post("/orders/:orderId/payment-attempts", rateLimits.paymentAttempt);
 }
@@ -183,6 +185,8 @@ app.use("/dashboard", dashboardRoutes);
 app.use("/", deliveryRoutes);
 app.use("/inventory", inventoryRoutes);
 app.use("/checkout", checkoutRoutes);
+// After every route: whatever they did not handle ends here.
+app.use(errorHandler());
 
 const postgresCollector = createPostgresCollector(() =>
   readPostgresSnapshot(prisma),

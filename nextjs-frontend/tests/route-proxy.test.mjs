@@ -407,3 +407,40 @@ test("login captures backend token as HttpOnly cookie and logout clears it", asy
   assert.equal(logoutResponse.cookies.get("token")?.value, "");
   assert.match(logoutResponse.headers.get("set-cookie"), /Max-Age=0/i);
 });
+
+test("login cookie lasts as long as the API session", async (t) => {
+  const cases = [
+    ["token=t; Max-Age=1800; Path=/; HttpOnly", 1800],
+    ["token=t; Path=/; Expires=Sat, 26 Dec 2026 12:00:00 GMT; max-age=900", 900],
+    ["token=t; Path=/; HttpOnly", 3600],
+    ["token=t; Max-Age=; Path=/", 3600],
+    ["token=t; Max-Age=abc; Path=/", 3600],
+    ["token=t; Max-Age=-5; Path=/", 3600],
+    ["token=t; Max-Age=0; Path=/", 3600],
+    ["token=t; Max-Age=1.5; Path=/", 3600],
+    ["token=t; Max-Age=99999999999999999999; Path=/", 3600],
+    // The lifetime of another cookie is not the session's.
+    ["token=t; Path=/, other=1; Max-Age=60", 3600],
+  ];
+  let setCookie;
+
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ message: "ok" }, { headers: { "Set-Cookie": setCookie } }),
+  );
+
+  for (const [upstream, expected] of cases) {
+    setCookie = upstream;
+
+    const response = await loginRoute.POST(
+      makeRequest("/api/session/login", "POST", { json: { email: "a@b.test" } }),
+    );
+    const cookie = response.cookies.get("token");
+
+    assert.equal(cookie?.value, "t", upstream);
+    assert.equal(cookie?.maxAge, expected, upstream);
+    assert.equal(cookie?.httpOnly, true);
+    assert.equal(cookie?.sameSite, "lax");
+    assert.equal(cookie?.path, "/");
+    assert.equal(cookie?.secure, false);
+  }
+});

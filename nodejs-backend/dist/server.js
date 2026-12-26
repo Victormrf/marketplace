@@ -82,6 +82,7 @@ const cors_2 = require("./config/cors");
 const instance_1 = require("./config/instance");
 const shutdown_1 = require("./config/shutdown");
 const rateLimit_1 = require("./middlewares/rateLimit");
+const errorHandler_1 = require("./middlewares/errorHandler");
 const securityHeaders_1 = require("./middlewares/securityHeaders");
 var shutdown_2 = require("./config/shutdown");
 Object.defineProperty(exports, "DEFAULT_SHUTDOWN_TIMEOUT_MS", { enumerable: true, get: function () { return shutdown_2.DEFAULT_SHUTDOWN_TIMEOUT_MS; } });
@@ -181,6 +182,7 @@ app.use((0, cookie_parser_1.default)());
 if (rateLimits.enabled) {
     // Before the routers, so a blocked request never reaches the handler.
     app.post("/users/login", rateLimits.login);
+    app.post("/users/register", rateLimits.register);
     app.post("/checkout", rateLimits.checkout);
     app.post("/orders/:orderId/payment-attempts", rateLimits.paymentAttempt);
 }
@@ -200,6 +202,8 @@ app.use("/dashboard", dashboardController_1.dashboardRoutes);
 app.use("/", deliveryController_1.deliveryRoutes);
 app.use("/inventory", inventoryController_1.inventoryRoutes);
 app.use("/checkout", checkoutController_1.checkoutRoutes);
+// After every route: whatever they did not handle ends here.
+app.use((0, errorHandler_1.errorHandler)());
 const postgresCollector = (0, postgresMetrics_1.createPostgresCollector)(() => (0, postgresMetrics_1.readPostgresSnapshot)(db_1.default));
 let httpServer;
 let shuttingDown = false;
