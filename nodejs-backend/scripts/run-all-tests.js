@@ -25,6 +25,8 @@ const testFiles = [
   "tests/instance-shutdown.test.js",
   "tests/payments.integration.test.js",
   "tests/refunds.integration.test.js",
+  "tests/unpaid-orders.integration.test.js",
+  "tests/demo-catalog.integration.test.js",
   "tests/delivery-progression.test.js",
   "tests/delivery-queue.test.js",
   "tests/delivery-discovery.test.js",

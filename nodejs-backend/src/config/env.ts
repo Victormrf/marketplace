@@ -9,6 +9,7 @@ import { ValidationError } from "../utils/customErrors";
 import { corsAllowedOrigins } from "./cors";
 import { databasePoolConfig } from "./databasePool";
 import { deliveryQueueConfig, discoveryInterval } from "./deliveryQueueConfig";
+import { demoSellerPassword } from "./demoSellerPassword";
 import { frontendProxySecret } from "./frontendProxy";
 import { instanceId, trustProxyHops } from "./instance";
 import { productDetailCacheConfig } from "./productDetailCacheConfig";
@@ -55,7 +56,8 @@ export type ProcessKind =
   | "delivery-queue-admin"
   | "delivery-status-updater"
   | "provider-reconciliation"
-  | "unpaid-order-cancellation";
+  | "unpaid-order-cancellation"
+  | "demo-catalog";
 
 export type EnvironmentReport = {
   /** One line per failed check: variable names and reason, never a value. */
@@ -281,6 +283,11 @@ const RECONCILIATION_CHECK: Check = {
   run: reconciliationConfig,
 };
 
+const DEMO_PASSWORD_CHECK: Check = {
+  variables: ["DEMO_SELLER_PASSWORD"],
+  run: demoSellerPassword,
+};
+
 type ProcessProfile = {
   checks: readonly Check[];
   productionChecks?: readonly Check[];
@@ -331,6 +338,11 @@ const PROFILES: Record<ProcessKind, ProcessProfile> = {
   },
   "unpaid-order-cancellation": {
     checks: [],
+    opensDatabase: true,
+    alwaysNeedsDatabaseUrl: true,
+  },
+  "demo-catalog": {
+    checks: [DEMO_PASSWORD_CHECK],
     opensDatabase: true,
     alwaysNeedsDatabaseUrl: true,
   },

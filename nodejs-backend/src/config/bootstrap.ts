@@ -50,6 +50,8 @@ export function processKind(
       return "provider-reconciliation";
     case "jobs/unpaidOrderCancellationJob":
       return "unpaid-order-cancellation";
+    case "jobs/demoCatalogJob":
+      return "demo-catalog";
     default:
       return undefined;
   }

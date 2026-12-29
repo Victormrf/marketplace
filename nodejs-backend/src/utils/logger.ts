@@ -21,6 +21,8 @@ const logCodes = [
   "UNEXPECTED_DELIVERY_JOB_ERROR",
   "UNEXPECTED_RECONCILIATION_ERROR",
   "UNEXPECTED_ORDER_CANCELLATION_ERROR",
+  "DEMO_CATALOG_EMAIL_CONFLICT",
+  "UNEXPECTED_DEMO_CATALOG_ERROR",
   "QUEUE_UNAVAILABLE",
   "QUEUE_PUBLICATION_FAILED",
   "WORKER_SHUTDOWN_INCOMPLETE",
@@ -76,6 +78,7 @@ const events = [
   "reconciliation.record.stale",
   "order.cancellation.failed",
   "order.cancellation.run.failed",
+  "demo.catalog.failed",
   "database.pool.configured",
   "rate_limit.store.failed",
 ] as const;
