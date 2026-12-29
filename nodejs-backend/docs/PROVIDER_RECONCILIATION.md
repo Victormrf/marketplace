@@ -37,7 +37,7 @@ consultas `findReconcilable` nos repositories e o `ProcessingLedger` em
 
 | Resposta | Resultado | Efeito no registro |
 | --- | --- | --- |
-| Sucesso | `reconciled` | Pagamento ganha a referência; refund ganha a referência e vai a `COMPLETED` |
+| Sucesso | `reconciled` | Pagamento ganha a referência e, com `captureStatus: "captured"`, vai a `CAPTURED` com o pedido `CONFIRMED` e a baixa do estoque; refund ganha a referência e vai a `COMPLETED` |
 | Recusa ou falha definitiva | `declined` | Transições existentes: pagamento `FAILED`; refund `DECLINED` ou `FAILED` |
 | Desconhecido, timeout, `unavailable` ou breaker aberto | `still_pending` | Nenhum: fica para a próxima execução |
 | O registro mudou antes ou durante o processamento | `skipped` | Nenhum |
@@ -64,6 +64,10 @@ chave de idempotência, com validade maior que `RECONCILE_STALE_AFTER_MS`.
   `providerReference IS NULL`. Se um concorrente já gravou a **mesma** referência,
   o resultado é o mesmo e não há erro; uma referência diferente continua sendo
   conflito.
+- **Captura aplicada uma vez (11.2B).** `captureProvisioned` trava o pedido e grava
+  referência, tentativa, estoque, pedido e histórico na mesma transação. Se ela
+  falha, a tentativa continua `CREATED` sem referência e a próxima execução termina
+  a captura com a mesma identidade. Uma repetição encontra `CAPTURED` e não faz nada.
 - **Refund concluído uma vez.** A transição trava a tentativa de pagamento com
   `FOR UPDATE`, atualiza só a partir do status esperado e, se o refund já está
   `COMPLETED`, devolve o registro sem regravar.
@@ -122,6 +126,11 @@ andamento.
 | `reconciliation.run.started` | info | `dryRun` |
 | `reconciliation.run.completed` | info | `dryRun`, `count`, `durationMs` |
 | `reconciliation.record.stale` | warn | `provider` (tipo), `recordId`, `durationMs` (idade), `dryRun` |
+| `reconciliation.run.failed` | error | `code`: `DATABASE_UNAVAILABLE`, `DATABASE_TIMEOUT`, `DATABASE_RETRYABLE_CONFLICT` ou `UNEXPECTED_RECONCILIATION_ERROR` |
+
+Uma falha inesperada do job termina com saída 1 e só esse código: a mensagem
+original pode citar o host do banco. Argumento ou configuração inválida continua
+mostrando a mensagem, que é escrita pela própria aplicação.
 
 Registros parados há mais que `RECONCILE_STALE_AFTER_MS` **não são mais tentados**
 (9.3b): geram o log, a métrica de parados e o resultado `stale_manual_review`, e
@@ -133,6 +142,9 @@ registry desse processo e se perdem ao fim. Na prática, a saída operacional é
 resumo em JSON e os logs.
 
 ## Medição de falha e recuperação (11/12/2026)
+
+> Medição anterior à 11.2B. Hoje, onde a tabela diz `CREATED` com ref na coluna
+> "Depois", a tentativa termina em `CAPTURED`.
 
 Em `marketplace_dev`, com fixtures próprias (18 pedidos, todos removidos). Para
 cada origem, o registro foi criado pelo service real com o provider falhando,

@@ -31,6 +31,21 @@ configuração e as factories em `src/providers/`.
 - No sucesso, a referência continua derivada do `paymentAttemptId`
   (`dev_<sha256[0..24]>`) ou do `refundId` (`dev_refund_<sha256[0..24]>`).
 
+## Captura (11.2B)
+
+No sucesso, o provider de pagamento também informa `captureStatus`:
+
+| Valor | Significado | Efeito |
+| --- | --- | --- |
+| `captured` | A cobrança terminou | Tentativa `CAPTURED`, pedido `CONFIRMED` e baixa do estoque reservado, numa única transação |
+| `pending` | A cobrança só foi aceita | Só a referência é gravada; a tentativa fica `CREATED` até a captura |
+
+- Um gateway real com confirmação assíncrona, como webhook, deve responder
+  `pending`.
+- `new DevPaymentProvider()` responde `pending`; `captureStatus: "captured"` no
+  construtor muda isso. A factory usada pela API e pela reconciliação passa
+  `captured`. Não há variável de ambiente para essa escolha.
+
 ## Uso nos testes
 
 ```js
@@ -218,6 +233,9 @@ Na camada de service, os estados finais e os erros foram os mesmos da tabela, co
   comportamentos já são cobertos por `test:payments` e `test:refunds`.
 
 ## Depois: com o decorador de resiliência (11/12/2026)
+
+> Medição anterior à 11.2B. Hoje, onde a tabela de pagamento diz `CREATED` com
+> referência, a tentativa termina em `CAPTURED`. Os demais casos não mudaram.
 
 Mesma medição HTTP, em `marketplace_dev`, um processo da API por caso, com a
 configuração de resiliência **padrão** (timeout 3.000 ms, 3 tentativas, backoff
