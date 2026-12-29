@@ -67,6 +67,8 @@ const summarySelect = {
     currency: true,
     createdAt: true,
 };
+/** One store may still be working after another one has delivered. */
+const openOrderStatuses = ["CONFIRMED", "PARTIALLY_COMPLETED"];
 function whereFor(sellerId, filters) {
     return Object.assign(Object.assign({ sellerId }, (filters.status ? { status: filters.status } : {})), (filters.createdFrom || filters.createdTo
         ? {
@@ -120,11 +122,11 @@ class SellerOrderRepository {
                 });
                 if (!current || current.status !== fromStatus)
                     return null;
-                if (current.order.status !== "CONFIRMED")
+                if (!openOrderStatuses.includes(current.order.status))
                     return null;
                 yield ((_b = (_a = this.testHooks).beforeSellerStatusUpdate) === null || _b === void 0 ? void 0 : _b.call(_a));
                 const updated = yield tx.sellerOrder.updateMany({
-                    where: Object.assign(Object.assign({ id: sellerOrderId }, (sellerId ? { sellerId } : {})), { status: fromStatus, order: { status: "CONFIRMED" } }),
+                    where: Object.assign(Object.assign({ id: sellerOrderId }, (sellerId ? { sellerId } : {})), { status: fromStatus, order: { status: { in: openOrderStatuses } } }),
                     data: Object.assign(Object.assign(Object.assign({ status: toStatus }, (toStatus === "CONFIRMED" ? { confirmedAt: new Date() } : {})), (toStatus === "DELIVERED" ? { completedAt: new Date() } : {})), (toStatus === "CANCELLED" ? { cancelledAt: new Date() } : {})),
                 });
                 if (updated.count !== 1)

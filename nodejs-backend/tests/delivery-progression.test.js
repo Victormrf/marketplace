@@ -119,7 +119,13 @@ function transactionalDouble(t, options = {}) {
     const before = structuredClone(state);
     const tx = {
       $queryRaw: async (parts) => {
-        assert.match(parts.join("?"), /FROM "delivery".*FOR UPDATE/);
+        const sql = parts.join("?");
+        // This double has no SellerOrder: deliveries.integration covers it.
+        if (events.includes("update") && sql.includes('FROM "seller_order"')) {
+          assert.match(sql, /FOR UPDATE/);
+          return [];
+        }
+        assert.match(sql, /FROM "delivery".*FOR UPDATE/);
         events.push("lock");
         options.afterLock?.(state);
         return [{ id: "delivery-001" }];

@@ -1,4 +1,9 @@
-import type { DeliveryStatus, Prisma } from "@prisma/client";
+import type {
+  DeliveryStatus,
+  OrderStatus,
+  Prisma,
+  SellerOrderStatus,
+} from "@prisma/client";
 import prisma from "../config/db";
 import type {
   DeliveryStatusInput,
@@ -68,6 +73,105 @@ export class DeliveryConcurrentChangeError extends ConflictError {
   constructor() {
     super("Delivery changed concurrently");
   }
+}
+
+type SellerOrderAdvance = {
+  target: SellerOrderStatus;
+  from: readonly SellerOrderStatus[];
+  reason: string;
+};
+
+/** Delivery statuses that move the SellerOrder. The others leave it as it is. */
+const sellerOrderAdvances: Partial<Record<DeliveryStatus, SellerOrderAdvance>> =
+  {
+    SHIPPED: {
+      target: "SHIPPED",
+      from: ["CONFIRMED", "PROCESSING"],
+      reason: "Delivery shipped",
+    },
+    DELIVERED: {
+      target: "DELIVERED",
+      from: ["CONFIRMED", "PROCESSING", "SHIPPED"],
+      reason: "Delivery completed",
+    },
+  };
+
+/**
+ * Takes the delivery progress to its SellerOrder and, when it is delivered, to
+ * the Order. The caller already holds the delivery lock; locks always follow
+ * the order delivery, SellerOrder, Order.
+ */
+async function advanceSellerOrder(
+  tx: Prisma.TransactionClient,
+  sellerOrderId: string,
+  advance: SellerOrderAdvance,
+): Promise<void> {
+  const [sellerOrder] = await tx.$queryRaw<
+    { orderId: string; status: SellerOrderStatus }[]
+  >`SELECT "orderId", "status" FROM "seller_order" WHERE "id" = ${sellerOrderId} FOR UPDATE`;
+  if (!sellerOrder || !advance.from.includes(sellerOrder.status)) return;
+
+  const delivered = advance.target === "DELIVERED";
+  await tx.sellerOrder.update({
+    where: { id: sellerOrderId },
+    data: {
+      status: advance.target,
+      ...(delivered ? { completedAt: new Date() } : {}),
+    },
+  });
+  await tx.sellerOrderStatusHistory.create({
+    data: {
+      sellerOrderId,
+      fromStatus: sellerOrder.status,
+      toStatus: advance.target,
+      reason: advance.reason,
+    },
+  });
+
+  if (delivered) await advanceOrder(tx, sellerOrder.orderId);
+}
+
+/**
+ * Locks the Order before reading its SellerOrders: of two simultaneous
+ * deliveries, the second one sees the first and completes the Order.
+ */
+async function advanceOrder(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+): Promise<void> {
+  const [order] = await tx.$queryRaw<
+    { status: OrderStatus }[]
+  >`SELECT "status" FROM "order" WHERE "id" = ${orderId} FOR UPDATE`;
+  if (
+    !order ||
+    (order.status !== "CONFIRMED" && order.status !== "PARTIALLY_COMPLETED")
+  )
+    return;
+
+  const undelivered = await tx.sellerOrder.count({
+    where: { orderId, status: { notIn: ["DELIVERED", "CANCELLED"] } },
+  });
+  const target = undelivered === 0 ? "COMPLETED" : "PARTIALLY_COMPLETED";
+  if (order.status === target) return;
+
+  await tx.order.update({
+    where: { id: orderId },
+    data: {
+      status: target,
+      ...(target === "COMPLETED" ? { completedAt: new Date() } : {}),
+    },
+  });
+  await tx.orderStatusHistory.create({
+    data: {
+      orderId,
+      fromStatus: order.status,
+      toStatus: target,
+      reason:
+        target === "COMPLETED"
+          ? "All seller orders delivered"
+          : "Part of the seller orders delivered",
+    },
+  });
 }
 
 export class DeliveryRepository {
@@ -226,6 +330,11 @@ export class DeliveryRepository {
       });
       if (updated.count !== 1) {
         throw new DeliveryConcurrentChangeError();
+      }
+
+      const advance = sellerOrderAdvances[input.status];
+      if (advance) {
+        await advanceSellerOrder(tx, delivery.sellerOrderId, advance);
       }
 
       await this.testHooks.beforeHistory?.();
