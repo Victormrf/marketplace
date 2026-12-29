@@ -18,6 +18,8 @@ import type {
 
 type Props = {
   sellerOrderId: string;
+  /** A new delivery status may also move the SellerOrder. */
+  onStatusChange: () => Promise<void>;
 };
 
 const nextStatuses: Record<DeliveryStatusV2, DeliveryStatusV2[]> = {
@@ -65,7 +67,10 @@ function displayDate(value: string | null) {
   return value ? new Date(value).toLocaleString("pt-BR") : "—";
 }
 
-export function SellerOrderDeliveryManager({ sellerOrderId }: Props) {
+export function SellerOrderDeliveryManager({
+  sellerOrderId,
+  onStatusChange,
+}: Props) {
   const [delivery, setDelivery] = useState<DeliveryDto | null>(null);
   const [history, setHistory] = useState<DeliveryStatusHistoryDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -180,11 +185,11 @@ export function SellerOrderDeliveryManager({ sellerOrderId }: Props) {
         ...(reason.trim() ? { reason: reason.trim() } : {}),
       });
       setReason("");
-      await reload();
+      await Promise.all([reload(), onStatusChange()]);
     } catch (requestError) {
       const message = errorMessage(requestError);
       if (requestError instanceof ApiError && requestError.status === 409) {
-        await reload();
+        await Promise.all([reload(), onStatusChange()]);
       }
       setError(message);
     } finally {

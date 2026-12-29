@@ -46,6 +46,18 @@ export default function SellerOrderDetailPage() {
     if (!authLoading && user?.role === "SELLER") void refresh();
   }, [authLoading, refresh, user?.role]);
 
+  // Without the loading state, which would unmount the delivery section.
+  const reloadAfterDelivery = useCallback(async () => {
+    try {
+      setOrder(await getMySellerOrder(sellerOrderId));
+      setError(null);
+    } catch {
+      setError(
+        "Não foi possível atualizar o status do SellerOrder. Recarregue a página para consultá-lo.",
+      );
+    }
+  }, [sellerOrderId]);
+
   async function transition(
     status: Extract<SellerOrderStatusV2, "CONFIRMED" | "PROCESSING">,
   ) {
@@ -157,7 +169,10 @@ export default function SellerOrderDetailPage() {
           ))}
         </ol>
       </section>
-      <SellerOrderDeliveryManager sellerOrderId={order.id} />
+      <SellerOrderDeliveryManager
+        sellerOrderId={order.id}
+        onStatusChange={reloadAfterDelivery}
+      />
     </main>
   );
 }
