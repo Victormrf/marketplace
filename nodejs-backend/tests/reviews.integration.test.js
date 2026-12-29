@@ -421,3 +421,48 @@ test("HTTP uses resource routes and disables the legacy deletion route", async (
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("HTTP creation accepts an omitted comment for products and sellers", async (t) => {
+  const { app } = require("../dist/server.js");
+  const listener = await new Promise((resolve) => {
+    const server = app.listen(0, "127.0.0.1", () => resolve(server));
+  });
+  t.after(() => new Promise((resolve) => listener.close(resolve)));
+  const token = jwt.sign({ sub: ids.user }, process.env.JWT_SECRET);
+
+  for (const target of [`products/${productId}`, `sellers/${sellerId}`]) {
+    const post = (body) =>
+      fetch(`http://127.0.0.1:${listener.address().port}/${target}/reviews`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+
+    for (const [body, comment] of [
+      [{ rating: 5 }, null],
+      [{ rating: 5, comment: null }, null],
+      [{ rating: 5, comment: " Muito bom " }, "Muito bom"],
+    ]) {
+      await prisma.review.deleteMany({ where: { userId: ids.user } });
+
+      const response = await post(body);
+
+      assert.equal(response.status, 201, `${target} ${JSON.stringify(body)}`);
+      assert.equal((await response.json()).comment, comment);
+    }
+
+    await prisma.review.deleteMany({ where: { userId: ids.user } });
+
+    for (const comment of [1, true, {}, ["text"]]) {
+      assert.equal((await post({ rating: 5, comment })).status, 400);
+    }
+
+    assert.equal(
+      await prisma.review.count({ where: { userId: ids.user } }),
+      0,
+    );
+  }
+});
