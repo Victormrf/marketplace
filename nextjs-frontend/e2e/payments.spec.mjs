@@ -1,56 +1,31 @@
-import {
-  test,
-  expect,
-  login,
-  checkout,
-  captureViaSimulatedCallback,
-} from "./fixtures.mjs";
+import { test, expect, login, checkout, pay } from "./fixtures.mjs";
 
-test("payment: integral UI creation and real simulated callback capture persist", async ({
+test("payment: integral UI creation is captured, confirms the order and persists", async ({
   page,
   database,
 }) => {
   await login(page);
   const orderId = await checkout(page);
-  await page
-    .getByRole("combobox", { name: "Método de pagamento", exact: true })
-    .selectOption("PIX");
-  const created = page.waitForResponse(
-    (response) =>
-      response.url().endsWith(`/api/orders/${orderId}/payment-attempts`) &&
-      response.request().method() === "POST",
-  );
-  await page
-    .getByRole("button", { name: "Iniciar tentativa", exact: true })
-    .click();
-  const response = await created;
-  expect(response.status()).toBe(201);
-  expect(response.request().postDataJSON()).toEqual({ method: "PIX" });
-  const attempt = await response.json();
+  await expect(page.getByText(/^PENDING_PAYMENT · /)).toBeVisible();
+  const attempt = await pay(page, orderId);
   expect(attempt.amountInCents).toBe(2500);
   expect(attempt.provider).toBe("DEV_SIMULATOR");
+  expect(attempt.status).toBe("CAPTURED");
   await expect(
-    page.getByRole("heading", { name: "PIX · CREATED", exact: true }),
+    page.getByRole("heading", { name: "PIX · CAPTURED", exact: true }),
   ).toBeVisible();
+  // The order status changes on the same page, without a reload.
+  await expect(page.getByText(/^CONFIRMED · /)).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Iniciar tentativa", exact: true }),
-  ).toBeDisabled();
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { name: "PIX · CREATED", exact: true }),
-  ).toBeVisible();
-  expect(await database.paymentAttempt.count()).toBe(1);
-
-  await captureViaSimulatedCallback(attempt.id);
+  ).toHaveCount(0);
   await page
     .getByRole("button", { name: "Consultar status", exact: true })
     .click();
   await expect(
     page.getByRole("heading", { name: "PIX · CAPTURED", exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Iniciar tentativa", exact: true }),
-  ).toBeDisabled();
+  expect(await database.paymentAttempt.count()).toBe(1);
   const reloadResponses = [];
   const onReloadResponse = (response) => {
     const path = new URL(response.url()).pathname;
