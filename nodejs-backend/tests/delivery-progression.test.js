@@ -1,5 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const {
   AUTOMATIC_DELIVERY_STATUSES,
   parseDeliveryProgressionJob,
@@ -620,4 +622,64 @@ test("executor stops on technical failure without retries or processing another 
     (error) => error === original,
   );
   assert.equal(calls, 1);
+});
+
+/** Runs the real job; the preload replaces a repository method, when given. */
+function runStatusJob(failure) {
+  const script = failure
+    ? `const { DeliveryRepository } = require("./dist/repositories/deliveryRepository");
+       DeliveryRepository.prototype.findForJob = async () => { ${failure} };
+       const file = require.resolve("./dist/jobs/deliveryStatusUpdater.js");
+       process.argv[1] = file;
+       require("node:module").runMain(file);`
+    : 'require("node:module").runMain(process.argv[1]);';
+
+  return spawnSync(
+    process.execPath,
+    ["-e", script, path.resolve("dist/jobs/deliveryStatusUpdater.js")],
+    {
+      cwd: path.join(__dirname, ".."),
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        NODE_ENV: "test",
+        LOG_LEVEL: "info",
+        METRICS_ENABLED: "false",
+        // Nothing listens there, and it wins over the developer's .env.
+        DATABASE_URL:
+          "postgresql://user-marker:pass-marker@127.0.0.1:5999/database-marker?connection_limit=1&connect_timeout=2",
+      },
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
+}
+
+test("a failed status job exits with 1 and logs only a safe code", () => {
+  for (const [failure, code] of [
+    [undefined, "DATABASE_UNAVAILABLE"],
+    [
+      'throw new Error("private-marker at SELECT * FROM delivery");',
+      "UNEXPECTED_DELIVERY_JOB_ERROR",
+    ],
+  ]) {
+    const { status, stdout, stderr } = runStatusJob(failure);
+    const lines = stderr.trim().split(/\r?\n/);
+
+    assert.equal(status, 1, stderr);
+    assert.equal(stdout, "");
+    assert.equal(lines.length, 1, stderr);
+
+    const { level, event, context } = JSON.parse(lines[0]);
+
+    assert.deepEqual(
+      { level, event, context },
+      {
+        level: "error",
+        event: "delivery.status_job.failed",
+        context: { code },
+      },
+    );
+    assert.doesNotMatch(stderr, /marker|127\.0\.0\.1|5999|SELECT|\n\s+at /);
+  }
 });

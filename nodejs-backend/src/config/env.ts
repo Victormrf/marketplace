@@ -9,6 +9,7 @@ import { ValidationError } from "../utils/customErrors";
 import { corsAllowedOrigins } from "./cors";
 import { databasePoolConfig } from "./databasePool";
 import { deliveryQueueConfig, discoveryInterval } from "./deliveryQueueConfig";
+import { frontendProxySecret } from "./frontendProxy";
 import { instanceId, trustProxyHops } from "./instance";
 import { productDetailCacheConfig } from "./productDetailCacheConfig";
 import { rateLimitConfig } from "./rateLimitConfig";
@@ -143,6 +144,18 @@ function requireTrustedProxyForRateLimit(env: NodeJS.ProcessEnv): void {
   }
 }
 
+/** Without it, every visitor of the frontend shares one login counter. */
+function requireProxySecretForRateLimit(env: NodeJS.ProcessEnv): void {
+  if (
+    env.RATE_LIMIT_ENABLED?.trim() === "true" &&
+    !env.FRONTEND_PROXY_SECRET?.trim()
+  ) {
+    throw new ValidationError(
+      "RATE_LIMIT_ENABLED=true requires FRONTEND_PROXY_SECRET when NODE_ENV=production",
+    );
+  }
+}
+
 function requireDatabaseUrl(env: NodeJS.ProcessEnv): void {
   if (!env.DATABASE_URL?.trim()) {
     throw new ValidationError("DATABASE_URL is required");
@@ -187,6 +200,7 @@ const API_CHECKS: readonly Check[] = [
   { variables: ["PORT"], run: requireValidPort },
   { variables: ["CORS_ALLOWED_ORIGINS"], run: corsAllowedOrigins },
   { variables: ["TRUST_PROXY_HOPS"], run: trustProxyHops },
+  { variables: ["FRONTEND_PROXY_SECRET"], run: frontendProxySecret },
   { variables: ["INSTANCE_ID"], run: instanceId },
   { variables: ["SHUTDOWN_TIMEOUT_MS"], run: shutdownTimeoutMs },
   {
@@ -212,6 +226,10 @@ const API_PRODUCTION_CHECKS: readonly Check[] = [
   {
     variables: ["RATE_LIMIT_ENABLED", "TRUST_PROXY_HOPS"],
     run: requireTrustedProxyForRateLimit,
+  },
+  {
+    variables: ["RATE_LIMIT_ENABLED", "FRONTEND_PROXY_SECRET"],
+    run: requireProxySecretForRateLimit,
   },
 ];
 

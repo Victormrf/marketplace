@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ApiError } from "@/lib/http";
+import { imageSizeError } from "@/lib/image-upload";
 import { createProduct, type ProductCategory } from "@/services/catalog";
 
 const CATEGORIES: ProductCategory[] = [
@@ -53,6 +54,15 @@ export default function ProductForm({ onSuccess }: ProductFormProps) {
   const [category, setCategory] = useState<ProductCategory | "">("");
   const [image, setImage] = useState<File | undefined>();
   const [error, setError] = useState<string | null>(null);
+
+  function selectImage(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    const sizeError = file ? imageSizeError(file) : null;
+
+    if (sizeError) input.value = "";
+    setImage(sizeError ? undefined : file);
+    setError(sizeError);
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -150,7 +160,7 @@ export default function ProductForm({ onSuccess }: ProductFormProps) {
                 id="image"
                 type="file"
                 accept="image/*"
-                onChange={(event) => setImage(event.target.files?.[0])}
+                onChange={(event) => selectImage(event.target)}
               />
             </div>
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

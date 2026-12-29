@@ -39,6 +39,7 @@ function productionApi(overrides = {}) {
     JWT_SECRET: randomBytes(32).toString("hex"),
     RATE_LIMIT_ENABLED: "true",
     TRUST_PROXY_HOPS: "1",
+    FRONTEND_PROXY_SECRET: randomBytes(32).toString("hex"),
     CACHE_REDIS_URL: "redis://127.0.0.1:6398/0",
     PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true",
     ...overrides,
@@ -177,6 +178,52 @@ test("production refuses the rate limit without a trusted proxy", () => {
       "api",
       productionApi({ TRUST_PROXY_HOPS: "0", NODE_ENV: "development" }),
     ),
+    [],
+  );
+});
+
+test("production refuses the rate limit without FRONTEND_PROXY_SECRET", () => {
+  for (const secret of [undefined, "", "  "]) {
+    assertOneError(
+      "api",
+      productionApi({ FRONTEND_PROXY_SECRET: secret }),
+      /RATE_LIMIT_ENABLED=true requires FRONTEND_PROXY_SECRET/,
+    );
+
+    for (const relaxed of [
+      { RATE_LIMIT_ENABLED: "false" },
+      { NODE_ENV: "development" },
+    ]) {
+      assert.deepEqual(
+        errorsOf(
+          "api",
+          productionApi({ FRONTEND_PROXY_SECRET: secret, ...relaxed }),
+        ),
+        [],
+      );
+    }
+  }
+});
+
+test("FRONTEND_PROXY_SECRET has at least 32 visible characters in any environment", () => {
+  for (const secret of [
+    "x".repeat(31),
+    `${"x".repeat(32)} y`,
+    `${"x".repeat(32)}é`,
+  ]) {
+    const env = { JWT_SECRET: "any", FRONTEND_PROXY_SECRET: secret };
+
+    assertOneError(
+      "api",
+      env,
+      /^FRONTEND_PROXY_SECRET must have at least 32 visible ASCII characters/,
+    );
+    assert.doesNotMatch(errorsOf("api", env)[0], /xxx/);
+    assert.deepEqual(errorsOf("provider-reconciliation", env), []);
+  }
+
+  assert.deepEqual(
+    errorsOf("api", { FRONTEND_PROXY_SECRET: "x".repeat(32) }),
     [],
   );
 });
@@ -391,6 +438,7 @@ test("no error message carries a value", () => {
     JWT_SECRET: marker,
     CORS_ALLOWED_ORIGINS: marker,
     TRUST_PROXY_HOPS: marker,
+    FRONTEND_PROXY_SECRET: marker,
     INSTANCE_ID: `${marker}!`,
     SHUTDOWN_TIMEOUT_MS: marker,
     RATE_LIMIT_ENABLED: marker,
@@ -483,6 +531,7 @@ test("the examples hold no real secret", () => {
 
     for (const name of [
       "JWT_SECRET",
+      "FRONTEND_PROXY_SECRET",
       "CLOUDINARY_API_KEY",
       "CLOUDINARY_API_SECRET",
       "METRICS_REMOTE_TOKEN_FILE",
@@ -533,8 +582,9 @@ test("the production example never carries the simulator opt-in", () => {
   // Only what has to come from outside the file is missing.
   const errors = errorsOf("api", values);
 
-  assert.equal(errors.length, 2, JSON.stringify(errors));
+  assert.equal(errors.length, 3, JSON.stringify(errors));
   assert.match(errors.join("\n"), /JWT_SECRET is required/);
+  assert.match(errors.join("\n"), /requires FRONTEND_PROXY_SECRET/);
   assert.match(
     errors.join("\n"),
     /PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION=true/,
@@ -543,6 +593,7 @@ test("the production example never carries the simulator opt-in", () => {
     errorsOf("api", {
       ...values,
       JWT_SECRET: randomBytes(32).toString("hex"),
+      FRONTEND_PROXY_SECRET: randomBytes(32).toString("hex"),
       PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true",
     }),
     [],
@@ -674,6 +725,7 @@ test("a real API process shows every problem, no value, and opens no port", asyn
         RATE_LIMIT_ENABLED: "true",
         CACHE_REDIS_URL: "redis://:redis-pass-marker@127.0.0.1:6398/0",
         CORS_ALLOWED_ORIGINS: "https://cors-marker.example/path",
+        FRONTEND_PROXY_SECRET: "proxy-secret-marker",
         SHUTDOWN_TIMEOUT_MS: "7",
       }),
     },
@@ -704,6 +756,7 @@ test("a real API process shows every problem, no value, and opens no port", asyn
     "DATABASE_CONNECTION_LIMIT",
     "JWT_SECRET",
     "TRUST_PROXY_HOPS",
+    "FRONTEND_PROXY_SECRET",
     "CORS_ALLOWED_ORIGINS",
     "SHUTDOWN_TIMEOUT_MS",
     "PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION",

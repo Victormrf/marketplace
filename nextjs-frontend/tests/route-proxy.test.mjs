@@ -444,3 +444,109 @@ test("login cookie lasts as long as the API session", async (t) => {
     assert.equal(cookie?.secure, false);
   }
 });
+
+/** Sets variables for one test and restores them afterwards. */
+function withEnv(t, values) {
+  for (const [name, value] of Object.entries(values)) {
+    const previous = process.env[name];
+
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+}
+
+/** Runs login and registration with these headers; returns what the API got. */
+async function visitorHeadersSent(t, headers) {
+  const sent = [];
+  const mock = t.mock.method(globalThis, "fetch", async (_input, init) => {
+    sent.push(new Headers(init.headers));
+    return Response.json({ error: "denied" }, { status: 401 });
+  });
+  const responses = [
+    await loginRoute.POST(
+      makeRequest("/api/session/login", "POST", { json: {}, headers }),
+    ),
+    await registerRoute.POST(
+      makeRequest("/api/auth/register", "POST", { json: {}, headers }),
+    ),
+  ];
+
+  mock.mock.restore();
+  assert.equal(sent.length, 2);
+
+  for (const response of responses) {
+    const visible = `${await response.text()}${JSON.stringify([...response.headers])}`;
+
+    assert.doesNotMatch(visible, /proxy-secret|client-ip/i);
+  }
+
+  return sent.map((received) => [
+    received.get("x-client-ip"),
+    received.get("x-proxy-secret"),
+  ]);
+}
+
+const proxySecret = "s".repeat(32);
+const forgedHeaders = {
+  "X-Client-IP": "192.0.2.66",
+  "X-Proxy-Secret": "forged",
+  "X-Forwarded-For": "192.0.2.66",
+};
+
+test("on Vercel the proxy sends the visitor IP and secret, never the browser's", async (t) => {
+  withEnv(t, { VERCEL: "1", FRONTEND_PROXY_SECRET: proxySecret });
+
+  for (const address of ["198.51.100.1", "2001:db8::1"]) {
+    const sent = await visitorHeadersSent(t, {
+      ...forgedHeaders,
+      "x-vercel-forwarded-for": address,
+    });
+
+    assert.deepEqual(sent, Array(2).fill([address, proxySecret]));
+  }
+});
+
+test("on Vercel an invalid visitor IP or secret sends neither header", async (t) => {
+  withEnv(t, { VERCEL: "1", FRONTEND_PROXY_SECRET: proxySecret });
+
+  const nothing = Array(2).fill([null, null]);
+
+  for (const address of ["", "unknown", "198.51.100.1, 198.51.100.2"]) {
+    assert.deepEqual(
+      await visitorHeadersSent(t, {
+        ...forgedHeaders,
+        "x-vercel-forwarded-for": address,
+      }),
+      nothing,
+      address,
+    );
+  }
+
+  for (const secret of [undefined, "", "short"]) {
+    withEnv(t, { FRONTEND_PROXY_SECRET: secret });
+    assert.deepEqual(
+      await visitorHeadersSent(t, {
+        "x-vercel-forwarded-for": "198.51.100.1",
+      }),
+      nothing,
+    );
+  }
+});
+
+test("outside Vercel neither header is sent, even with a forged platform header", async (t) => {
+  for (const vercel of [undefined, "", "0", "true"]) {
+    withEnv(t, { VERCEL: vercel, FRONTEND_PROXY_SECRET: proxySecret });
+    assert.deepEqual(
+      await visitorHeadersSent(t, {
+        ...forgedHeaders,
+        "x-vercel-forwarded-for": "198.51.100.1",
+      }),
+      Array(2).fill([null, null]),
+    );
+  }
+});

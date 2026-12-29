@@ -60,7 +60,8 @@ o cliente do banco.
   valores publicados no repositório (`PUBLIC_JWT_SECRETS` em `src/config/env.ts`).
   Fora de produção, a falta dele só gera um aviso.
 - **Rate limit** (API): `RATE_LIMIT_ENABLED=true` exige `TRUST_PROXY_HOPS` de pelo
-  menos 1. Sem isso, todos os clientes atrás do proxy dividiriam o mesmo contador.
+  menos 1 e `FRONTEND_PROXY_SECRET`. Sem o primeiro, todos os clientes atrás do
+  proxy dividiriam o mesmo contador; sem o segundo, todos os visitantes do frontend.
 - **Banco** (quem abre conexões): `DATABASE_URL` e limite de conexões explícito, em
   `DATABASE_CONNECTION_LIMIT` ou no `connection_limit` da URL.
 - **Simulador** (API e reconciliação): ver a seção seguinte.
@@ -95,6 +96,7 @@ serve em todos os ambientes.
 | `JWT_SECRET` | API | produção | — | **Sim** | Assina e confere a sessão; igual em todas as instâncias |
 | `CORS_ALLOWED_ORIGINS` | API | — | `http://localhost:3000`; nenhuma em produção | Não | Origens exatas separadas por vírgula |
 | `TRUST_PROXY_HOPS` | API | produção, com rate limit ligado | `0` | Não | Proxies confiáveis à frente da API (0–5) |
+| `FRONTEND_PROXY_SECRET` | API | produção, com rate limit ligado | — | **Sim** | Prova que o IP do visitante veio do Next.js; igual nos dois, com 32 caracteres ou mais |
 | `CLOUDINARY_CLOUD_NAME` | API | — | — | Não | Conta do Cloudinary; sem ela só o upload falha |
 | `CLOUDINARY_API_KEY` | API | — | — | **Sim** | Chave do Cloudinary |
 | `CLOUDINARY_API_SECRET` | API | — | — | **Sim** | Secret do Cloudinary |
@@ -153,6 +155,9 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 
 - **`JWT_SECRET` precisa ser igual em todas as instâncias**: um token emitido por
   uma é conferido pelas outras. Trocar o valor encerra todas as sessões.
+- **`FRONTEND_PROXY_SECRET` precisa ser igual na API e no Next.js.** Serve o mesmo
+  comando de geração, com outro valor. Se os dois diferirem, a API ignora o IP
+  enviado e conta os visitantes pelo endereço do servidor Next.js.
 - O token usa HS256 e dura 1 hora, o mesmo prazo do cookie da API. Os dois saem de
   `SESSION_DURATION_SECONDS`, em `src/utils/jwt.ts`.
 
@@ -198,6 +203,87 @@ O exemplo está em
 | Variável | Obrigatória em | Padrão | Secret | Para que serve |
 | --- | --- | --- | --- | --- |
 | `BACKEND_API_URL` | Todos | — | Não | Endereço da API usado pelo servidor Next.js, em HTTP ou HTTPS |
+| `FRONTEND_PROXY_SECRET` | Vercel | — | **Sim** | O mesmo valor da API; acompanha o IP do visitante |
+| `NEXT_PUBLIC_DEMO_NOTICE` | — | `false` | Não | `true` mostra em todas as páginas que os pagamentos são simulados |
 
-Ela é lida a cada requisição por `lib/server/route-proxy.ts`; sem ela, as rotas
-`/api` respondem 502. Não use o prefixo `NEXT_PUBLIC_`, que a exporia no navegador.
+As duas primeiras são lidas a cada requisição por `lib/server/route-proxy.ts`. Sem
+`BACKEND_API_URL`, as rotas `/api` respondem 502. Não use o prefixo `NEXT_PUBLIC_`
+em nenhuma delas, porque ele as exporia no navegador.
+
+`NEXT_PUBLIC_DEMO_NOTICE` é lida no build: mudar o valor exige um build novo.
+
+### IP do visitante
+
+O navegador fala com o Next.js, e o Next.js fala com a API. Para a API, portanto,
+todos os visitantes chegam do mesmo endereço, e dividiriam a mesma cota de login e
+cadastro. Por isso o Next.js envia dois cabeçalhos:
+
+| Cabeçalho | Conteúdo |
+| --- | --- |
+| `X-Client-IP` | IP do visitante, lido de `x-vercel-forwarded-for`, que a Vercel define |
+| `X-Proxy-Secret` | `FRONTEND_PROXY_SECRET` |
+
+- **Só na Vercel** (`VERCEL=1`, definido por ela). Em qualquer outro lugar o
+  cabeçalho de origem poderia ser forjado, então nenhum dos dois é enviado.
+- A API usa `X-Client-IP` só com o segredo certo e um IP válido. Em qualquer outro
+  caso conta por `req.ip`, como antes.
+- Cabeçalhos com esses nomes enviados pelo navegador nunca são repassados.
+
+## Deploy: variáveis de cada serviço
+
+O que definir em cada plataforma. Os valores nunca entram no repositório.
+
+**Render (API).** O [`render.yaml`](../../render.yaml) já traz as fixas e gera o
+`JWT_SECRET`. Faltam estas, preenchidas no painel:
+
+| Variável | Observação |
+| --- | --- |
+| `DATABASE_URL` | Neon **com pool** (host com `-pooler`), com `pgbouncer=true` e `connect_timeout=15` |
+| `CACHE_REDIS_URL` | Upstash, com `rediss://` |
+| `FRONTEND_PROXY_SECRET` | O mesmo valor da Vercel |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Sem elas, só o upload falha |
+
+**Vercel (frontend).** A pasta do projeto é `nextjs-frontend`.
+
+| Variável | Observação |
+| --- | --- |
+| `BACKEND_API_URL` | Endereço `https://` da API no Render |
+| `FRONTEND_PROXY_SECRET` | O mesmo valor do Render |
+| `NEXT_PUBLIC_DEMO_NOTICE` | `true`; é lida no build |
+
+**GitHub Actions.** Os secrets ficam no environment `production`; a variável, no
+repositório.
+
+| Nome | Tipo | Observação |
+| --- | --- | --- |
+| `MIGRATION_DATABASE_URL` | Secret | Neon por conexão **direta**, sem `-pooler` nem `pgbouncer=true` |
+| `DATABASE_URL` | Secret | A mesma URL com pool do Render, usada pelos jobs |
+| `SCHEDULED_JOBS_ENABLED` | Variável | `true` liga o agendamento; a execução manual não depende dela |
+
+A migration precisa da conexão direta porque o Prisma usa um advisory lock de
+sessão, que o pool em modo de transação não garante.
+
+## Imagem do backend
+
+O [`Dockerfile`](../Dockerfile) gera uma imagem só. O comando define o processo:
+
+| Processo | Comando |
+| --- | --- |
+| API (padrão) | `node dist/server.js` |
+| Migration | `./node_modules/.bin/prisma migrate deploy` |
+| Avanço de deliveries | `node dist/jobs/deliveryStatusUpdater.js` |
+| Reconciliação | `node dist/jobs/providerReconciliationJob.js` |
+| Worker de progressão | `node dist/jobs/deliveryQueueWorker.js` |
+| Worker de descoberta | `node dist/jobs/deliveryDiscoveryRunner.js worker` |
+| Configurar descoberta | `node dist/jobs/deliveryDiscoveryRunner.js configure` |
+
+Para subir banco, migration e API localmente, na raiz do repositório, com
+`APP_POSTGRES_PASSWORD`, `APP_JWT_SECRET` e `APP_FRONTEND_PROXY_SECRET` definidas no
+terminal (o comando da seção [Secrets](#secrets) gera cada valor):
+
+```powershell
+docker compose -f docker-compose.app.yml up --build --wait
+```
+
+A API responde em `http://127.0.0.1:8070`. O banco fica em memória e some com o
+container.

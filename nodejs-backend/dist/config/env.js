@@ -10,6 +10,7 @@ const customErrors_1 = require("../utils/customErrors");
 const cors_1 = require("./cors");
 const databasePool_1 = require("./databasePool");
 const deliveryQueueConfig_1 = require("./deliveryQueueConfig");
+const frontendProxy_1 = require("./frontendProxy");
 const instance_1 = require("./instance");
 const productDetailCacheConfig_1 = require("./productDetailCacheConfig");
 const rateLimitConfig_1 = require("./rateLimitConfig");
@@ -91,6 +92,14 @@ function requireTrustedProxyForRateLimit(env) {
         throw new customErrors_1.ValidationError("RATE_LIMIT_ENABLED=true requires TRUST_PROXY_HOPS of at least 1 when NODE_ENV=production");
     }
 }
+/** Without it, every visitor of the frontend shares one login counter. */
+function requireProxySecretForRateLimit(env) {
+    var _a, _b;
+    if (((_a = env.RATE_LIMIT_ENABLED) === null || _a === void 0 ? void 0 : _a.trim()) === "true" &&
+        !((_b = env.FRONTEND_PROXY_SECRET) === null || _b === void 0 ? void 0 : _b.trim())) {
+        throw new customErrors_1.ValidationError("RATE_LIMIT_ENABLED=true requires FRONTEND_PROXY_SECRET when NODE_ENV=production");
+    }
+}
 function requireDatabaseUrl(env) {
     var _a;
     if (!((_a = env.DATABASE_URL) === null || _a === void 0 ? void 0 : _a.trim())) {
@@ -128,6 +137,7 @@ const API_CHECKS = [
     { variables: ["PORT"], run: requireValidPort },
     { variables: ["CORS_ALLOWED_ORIGINS"], run: cors_1.corsAllowedOrigins },
     { variables: ["TRUST_PROXY_HOPS"], run: instance_1.trustProxyHops },
+    { variables: ["FRONTEND_PROXY_SECRET"], run: frontendProxy_1.frontendProxySecret },
     { variables: ["INSTANCE_ID"], run: instance_1.instanceId },
     { variables: ["SHUTDOWN_TIMEOUT_MS"], run: shutdown_1.shutdownTimeoutMs },
     {
@@ -152,6 +162,10 @@ const API_PRODUCTION_CHECKS = [
     {
         variables: ["RATE_LIMIT_ENABLED", "TRUST_PROXY_HOPS"],
         run: requireTrustedProxyForRateLimit,
+    },
+    {
+        variables: ["RATE_LIMIT_ENABLED", "FRONTEND_PROXY_SECRET"],
+        run: requireProxySecretForRateLimit,
     },
 ];
 const PROVIDER_CHECKS = [

@@ -141,6 +141,9 @@ resultados são info. Erros de infraestrutura usam QUEUE_UNAVAILABLE ou
 QUEUE_PUBLICATION_FAILED. Sem payload, usuário, cookie, senha, stack ou SQL nos
 logs; não há novas métricas/traces de fila fictícios nem arquivos de log abertos.
 
+O modo direto (`job:deliveries`) registra uma falha como
+delivery.status_job.failed, só com o código, e sai com código 1 (11.2).
+
 Investigar sem executar retry:
 
 1. Executar queue:deliveries:status com a mesma URL/prefixo; observar waiting,

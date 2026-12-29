@@ -1,9 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import Redis from "ioredis";
 import type { RedisOptions } from "ioredis";
 import type { Request, RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import type { JwtPayload } from "jsonwebtoken";
+import { frontendProxySecret } from "../config/frontendProxy";
 import { rateLimitConfig } from "../config/rateLimitConfig";
 import type { RateLimitConfig } from "../config/rateLimitConfig";
 import { metrics as defaultMetrics } from "../observability/metrics";
@@ -72,11 +74,48 @@ export function createRedisRateLimitStore(
   };
 }
 
-/** Who a request counts against: the client IP or the token subject. */
+/** Who a request counts against: the visitor IP or the token subject. */
 export type RateLimitIdentity = (req: Request) => string | null;
 
 export const clientAddressIdentity: RateLimitIdentity = (req) =>
   req.ip ? `ip:${req.ip}` : null;
+
+/** Equal lengths for timingSafeEqual, whatever the client sends. */
+function secretDigest(secret: string): Buffer {
+  return createHash("sha256").update(secret).digest();
+}
+
+/**
+ * The visitor address. The Next.js server calls the API on behalf of every
+ * visitor, so req.ip would be the same for all of them; it sends the real
+ * address in X-Client-IP, believed only with the shared X-Proxy-Secret. Anyone
+ * else may forge X-Client-IP, and is counted by req.ip.
+ */
+export function visitorAddressIdentity(
+  secret: string | undefined,
+): RateLimitIdentity {
+  if (!secret) {
+    return clientAddressIdentity;
+  }
+
+  const expected = secretDigest(secret);
+
+  return (req) => {
+    const provided = req.header("X-Proxy-Secret");
+    const address = req.header("X-Client-IP");
+
+    if (
+      provided &&
+      address &&
+      isIP(address) !== 0 &&
+      timingSafeEqual(secretDigest(provided), expected)
+    ) {
+      return `ip:${address}`;
+    }
+
+    return clientAddressIdentity(req);
+  };
+}
 
 /**
  * The subject of a valid JWT, read without a database lookup. Without a valid
@@ -206,6 +245,7 @@ const passThrough: RequestHandler = (_req, _res, next) => next();
 export function createRateLimitRuntime(
   config: RateLimitConfig = rateLimitConfig(),
   store?: RateLimitStore,
+  proxySecret: string | undefined = frontendProxySecret(),
 ): RateLimitRuntime {
   if (!config.enabled) {
     return {
@@ -228,11 +268,12 @@ export function createRateLimitRuntime(
       identity,
       store: shared,
     });
+  const visitorAddress = visitorAddressIdentity(proxySecret);
 
   return {
     enabled: true,
-    login: limiter("login", clientAddressIdentity),
-    register: limiter("register", clientAddressIdentity),
+    login: limiter("login", visitorAddress),
+    register: limiter("register", visitorAddress),
     checkout: limiter("checkout", tokenSubjectIdentity),
     paymentAttempt: limiter("payment_attempt", tokenSubjectIdentity),
     close: () => shared.close(),

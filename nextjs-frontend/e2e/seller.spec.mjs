@@ -91,3 +91,62 @@ test("seller: another seller cannot edit the fixture product", async ({
     ).onHandQuantity,
   ).toBe(5);
 });
+
+test("seller: an image above 4 MB is refused in both product forms, before sending", async ({
+  page,
+}) => {
+  const limit = 4 * 1024 * 1024;
+  const image = (size) => ({
+    name: "photo.png",
+    mimeType: "image/png",
+    buffer: Buffer.alloc(size),
+  });
+  const refusal = page.getByRole("alert").filter({ hasText: "mais de 4 MB" });
+  const writes = [];
+
+  // Nothing reaches the API or Cloudinary. The platform's own 413 is not JSON.
+  await page.route("**/api/products**", (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    writes.push(route.request().method());
+    return route.fulfill({
+      status: 413,
+      contentType: "text/plain",
+      body: "FUNCTION_PAYLOAD_TOO_LARGE",
+    });
+  });
+  await login(page, "seller");
+
+  await page.goto(`/store/${ids.seller}/products/new`);
+  await page.getByLabel("Nome *", { exact: true }).fill("E2E upload");
+  await page.getByLabel("Preço (R$) *", { exact: true }).fill("10");
+  await page.getByLabel("Categoria *", { exact: true }).click();
+  await page.getByRole("option", { name: "BOOKS", exact: true }).click();
+
+  const newImage = page.getByLabel("Imagem do produto", { exact: true });
+  await newImage.setInputFiles(image(limit + 1));
+  await expect(refusal).toBeVisible();
+  await expect(newImage).toHaveValue("");
+
+  await newImage.setInputFiles(image(limit));
+  await expect(refusal).toHaveCount(0);
+  expect(writes).toEqual([]);
+  await page
+    .getByRole("button", { name: "Cadastrar produto", exact: true })
+    .click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "O envio é grande demais" }),
+  ).toBeVisible();
+  expect(writes).toEqual(["POST"]);
+
+  await page.goto(`/store/${ids.seller}/products`);
+  await page.getByText("E2E Book 1", { exact: true }).click();
+  await page.getByRole("button", { name: "Editar", exact: true }).click();
+
+  const editedImage = page.getByLabel("Imagem", { exact: true });
+  await editedImage.setInputFiles(image(limit + 1));
+  await expect(refusal).toBeVisible();
+  await expect(editedImage).toHaveValue("");
+  await editedImage.setInputFiles(image(limit));
+  await expect(refusal).toHaveCount(0);
+  expect(writes).toEqual(["POST"]);
+});

@@ -1,0 +1,153 @@
+# The backend as it is deployed, built from nodejs-backend/Dockerfile, with a
+# disposable database. For local checks only; nothing here is published.
+#
+#   docker compose -f docker-compose.app.yml up --build --wait
+#   docker compose -f docker-compose.app.yml --profile workers up --build -d
+#   docker compose -f docker-compose.app.yml --profile workers down
+#
+# The secrets have no default: define them in the shell before each command.
+# APP_POSTGRES_PASSWORD goes into a URL, so use only letters and digits.
+name: marketplace-app
+
+x-backend: &backend
+  image: marketplace-backend:local
+  build: ./nodejs-backend
+  restart: "no"
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: 1m
+      max-file: "3"
+
+x-worker-environment: &worker-environment
+  NODE_ENV: production
+  # The same options of the pooled Neon URL.
+  DATABASE_URL: "postgresql://marketplace_app:${APP_POSTGRES_PASSWORD:?define APP_POSTGRES_PASSWORD}@postgres:5432/marketplace_app?pgbouncer=true&connect_timeout=15"
+  DATABASE_CONNECTION_LIMIT: "5"
+
+x-queue-environment: &queue-environment
+  <<: *worker-environment
+  DELIVERY_REDIS_URL: redis://queue-redis:6379/0
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: marketplace_app
+      POSTGRES_USER: marketplace_app
+      POSTGRES_PASSWORD: ${APP_POSTGRES_PASSWORD:?define APP_POSTGRES_PASSWORD}
+    # In memory: the data ends with the container.
+    tmpfs: ["/var/lib/postgresql/data"]
+    mem_limit: 512m
+    restart: "no"
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "marketplace_app"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  redis:
+    image: redis:7.4.2-alpine
+    command: ["redis-server", "--save", "", "--maxmemory", "32mb"]
+    tmpfs: ["/data"]
+    mem_limit: 96m
+    restart: "no"
+    logging: *logging
+    healthcheck: &redis-healthcheck
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  # Runs once and exits. Anything but success keeps the API from starting.
+  migrate:
+    <<: *backend
+    command: ["./node_modules/.bin/prisma", "migrate", "deploy"]
+    environment:
+      # Direct connection, without pgbouncer=true, as in the migration workflow.
+      DATABASE_URL: "postgresql://marketplace_app:${APP_POSTGRES_PASSWORD:?define APP_POSTGRES_PASSWORD}@postgres:5432/marketplace_app"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    environment:
+      <<: *worker-environment
+      PORT: "8000"
+      JWT_SECRET: ${APP_JWT_SECRET:?define APP_JWT_SECRET with at least 32 characters}
+      # Simulated payments: allowed here because no one is charged.
+      PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true"
+      CACHE_REDIS_URL: redis://redis:6379/0
+      RATE_LIMIT_ENABLED: "true"
+      TRUST_PROXY_HOPS: "1"
+      FRONTEND_PROXY_SECRET: ${APP_FRONTEND_PROXY_SECRET:?define APP_FRONTEND_PROXY_SECRET with at least 32 characters}
+    ports: ["127.0.0.1:8070:8000"]
+    # The memory of the free Render plan.
+    mem_limit: 512m
+    memswap_limit: 512m
+    # Longer than SHUTDOWN_TIMEOUT_MS (15 s), so Docker does not cut it short.
+    stop_grace_period: 20s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8000/health/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+  # --- Workers: not part of the free deploy, optional here ---
+  queue-redis:
+    profiles: ["workers"]
+    image: redis:7.4.2-alpine
+    command: ["redis-server", "--save", "", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    tmpfs: ["/data"]
+    mem_limit: 192m
+    restart: "no"
+    logging: *logging
+    healthcheck: *redis-healthcheck
+
+  delivery-worker:
+    <<: *backend
+    profiles: ["workers"]
+    command: ["node", "dist/jobs/deliveryQueueWorker.js"]
+    environment: *queue-environment
+    mem_limit: 256m
+    stop_grace_period: 20s
+    depends_on: &worker-dependencies
+      migrate:
+        condition: service_completed_successfully
+      queue-redis:
+        condition: service_healthy
+
+  delivery-discovery-worker:
+    <<: *backend
+    profiles: ["workers"]
+    command: ["node", "dist/jobs/deliveryDiscoveryRunner.js", "worker"]
+    environment: *queue-environment
+    mem_limit: 256m
+    stop_grace_period: 20s
+    depends_on: *worker-dependencies
+
+  # Registers the recurring discovery and exits.
+  delivery-discovery-schedule:
+    <<: *backend
+    profiles: ["workers"]
+    command: ["node", "dist/jobs/deliveryDiscoveryRunner.js", "configure"]
+    environment:
+      <<: *queue-environment
+      DELIVERY_DISCOVERY_INTERVAL_MS: "60000"
+    depends_on:
+      queue-redis:
+        condition: service_healthy

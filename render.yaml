@@ -1,0 +1,55 @@
+# Render Blueprint of the API, on the free plan. Deploys are manual: apply the
+# migrations first (.github/workflows/migrate.yml), then deploy.
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+services:
+  - type: web
+    name: marketplace-api
+    runtime: docker
+    plan: free
+    region: virginia
+    rootDir: nodejs-backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    autoDeployTrigger: "off"
+    # Not /health/ready: it queries PostgreSQL and would keep Neon awake.
+    healthCheckPath: /health/live
+    envVars:
+      - key: NODE_ENV
+        value: production
+
+      # Pooled Neon connection, with pgbouncer=true and connect_timeout=15.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_CONNECTION_LIMIT
+        value: "5"
+
+      - key: JWT_SECRET
+        generateValue: true
+
+      # Upstash, used only by the rate limit.
+      - key: CACHE_REDIS_URL
+        sync: false
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      # Conservative: Render does not document its number of proxies.
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      # The same value as in the frontend, on Vercel.
+      - key: FRONTEND_PROXY_SECRET
+        sync: false
+
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+
+      # The portfolio charges no one: payments are simulated.
+      - key: PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION
+        value: "true"
+
+      - key: METRICS_ENABLED
+        value: "false"
+      - key: TRACING_ENABLED
+        value: "false"

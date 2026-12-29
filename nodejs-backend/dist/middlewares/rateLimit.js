@@ -14,12 +14,15 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.tokenSubjectIdentity = exports.clientAddressIdentity = exports.RATE_LIMIT_FAILURE_LOG_INTERVAL_MS = exports.rateLimitConfig = exports.RATE_LIMIT_COMMAND_TIMEOUT_MS = exports.DEFAULT_RATE_LIMIT_WINDOW_MS = exports.DEFAULT_RATE_LIMIT_REGISTER_MAX = exports.DEFAULT_RATE_LIMIT_PREFIX = exports.DEFAULT_RATE_LIMIT_PAYMENT_MAX = exports.DEFAULT_RATE_LIMIT_LOGIN_MAX = exports.DEFAULT_RATE_LIMIT_CHECKOUT_MAX = void 0;
 exports.createRedisRateLimitStore = createRedisRateLimitStore;
+exports.visitorAddressIdentity = visitorAddressIdentity;
 exports.rateLimitKey = rateLimitKey;
 exports.createRateLimiter = createRateLimiter;
 exports.createRateLimitRuntime = createRateLimitRuntime;
 const node_crypto_1 = require("node:crypto");
+const node_net_1 = require("node:net");
 const ioredis_1 = __importDefault(require("ioredis"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
+const frontendProxy_1 = require("../config/frontendProxy");
 const rateLimitConfig_1 = require("../config/rateLimitConfig");
 const metrics_1 = require("../observability/metrics");
 const jwt_1 = require("../utils/jwt");
@@ -70,6 +73,33 @@ function createRedisRateLimitStore(connection, log = logger_1.logger) {
 }
 const clientAddressIdentity = (req) => req.ip ? `ip:${req.ip}` : null;
 exports.clientAddressIdentity = clientAddressIdentity;
+/** Equal lengths for timingSafeEqual, whatever the client sends. */
+function secretDigest(secret) {
+    return (0, node_crypto_1.createHash)("sha256").update(secret).digest();
+}
+/**
+ * The visitor address. The Next.js server calls the API on behalf of every
+ * visitor, so req.ip would be the same for all of them; it sends the real
+ * address in X-Client-IP, believed only with the shared X-Proxy-Secret. Anyone
+ * else may forge X-Client-IP, and is counted by req.ip.
+ */
+function visitorAddressIdentity(secret) {
+    if (!secret) {
+        return exports.clientAddressIdentity;
+    }
+    const expected = secretDigest(secret);
+    return (req) => {
+        const provided = req.header("X-Proxy-Secret");
+        const address = req.header("X-Client-IP");
+        if (provided &&
+            address &&
+            (0, node_net_1.isIP)(address) !== 0 &&
+            (0, node_crypto_1.timingSafeEqual)(secretDigest(provided), expected)) {
+            return `ip:${address}`;
+        }
+        return (0, exports.clientAddressIdentity)(req);
+    };
+}
 /**
  * The subject of a valid JWT, read without a database lookup. Without a valid
  * token the request is not counted; the route's own authentication answers 401.
@@ -151,7 +181,7 @@ function createRateLimiter(options) {
 }
 const passThrough = (_req, _res, next) => next();
 /** Builds the limiters from the configuration; all pass through when disabled. */
-function createRateLimitRuntime(config = (0, rateLimitConfig_1.rateLimitConfig)(), store) {
+function createRateLimitRuntime(config = (0, rateLimitConfig_1.rateLimitConfig)(), store, proxySecret = (0, frontendProxy_1.frontendProxySecret)()) {
     if (!config.enabled) {
         return {
             enabled: false,
@@ -171,10 +201,11 @@ function createRateLimitRuntime(config = (0, rateLimitConfig_1.rateLimitConfig)(
         identity,
         store: shared,
     });
+    const visitorAddress = visitorAddressIdentity(proxySecret);
     return {
         enabled: true,
-        login: limiter("login", exports.clientAddressIdentity),
-        register: limiter("register", exports.clientAddressIdentity),
+        login: limiter("login", visitorAddress),
+        register: limiter("register", visitorAddress),
         checkout: limiter("checkout", exports.tokenSubjectIdentity),
         paymentAttempt: limiter("payment_attempt", exports.tokenSubjectIdentity),
         close: () => shared.close(),

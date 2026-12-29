@@ -12,6 +12,7 @@ const {
   rateLimitConfig,
   rateLimitKey,
   tokenSubjectIdentity,
+  visitorAddressIdentity,
   RATE_LIMIT_FAILURE_LOG_INTERVAL_MS,
 } = require("../dist/middlewares/rateLimit.js");
 const {
@@ -397,6 +398,86 @@ test("registration passes while the store is unavailable", async () => {
 
   assert.equal((await run(runtime.register, request())).passed, true);
   assert.equal((await run(runtime.register, request())).passed, true);
+});
+
+// --- Visitor address sent by the frontend ---------------------------------------
+
+const PROXY_SECRET = "s".repeat(32);
+
+function proxied(address, secret = PROXY_SECRET, ip = "203.0.113.10") {
+  return request(ip, {
+    ...(address === undefined ? {} : { "x-client-ip": address }),
+    ...(secret === undefined ? {} : { "x-proxy-secret": secret }),
+  });
+}
+
+test("the visitor address is believed only with the right secret and a valid IP", () => {
+  const identity = visitorAddressIdentity(PROXY_SECRET);
+
+  assert.equal(identity(proxied("198.51.100.1")), "ip:198.51.100.1");
+  assert.equal(identity(proxied("2001:db8::1")), "ip:2001:db8::1");
+
+  for (const secret of ["", "wrong", "t".repeat(32), `${PROXY_SECRET}s`]) {
+    assert.equal(
+      identity(proxied("198.51.100.1", secret)),
+      "ip:203.0.113.10",
+      secret,
+    );
+  }
+
+  // Forged by a client that calls the API directly.
+  assert.equal(
+    identity(request("203.0.113.10", { "x-client-ip": "198.51.100.1" })),
+    "ip:203.0.113.10",
+  );
+
+  for (const address of [
+    undefined,
+    "",
+    "not-an-ip",
+    "198.51.100.1, 198.51.100.2",
+    "198.51.100.1:443",
+    "999.1.1.1",
+  ]) {
+    assert.equal(identity(proxied(address)), "ip:203.0.113.10", address);
+  }
+});
+
+test("without a configured secret the headers mean nothing", () => {
+  for (const secret of [undefined, ""]) {
+    const identity = visitorAddressIdentity(secret);
+
+    assert.equal(identity(proxied("198.51.100.1", "")), "ip:203.0.113.10");
+    assert.equal(identity(proxied("198.51.100.1")), "ip:203.0.113.10");
+  }
+});
+
+test("two visitors behind the same frontend have separate login and register quotas", async () => {
+  const store = memoryStore();
+  const runtime = createRateLimitRuntime(
+    rateLimitConfig({
+      RATE_LIMIT_ENABLED: "true",
+      CACHE_REDIS_URL: CACHE,
+      RATE_LIMIT_LOGIN_MAX: "1",
+      RATE_LIMIT_REGISTER_MAX: "1",
+    }),
+    store,
+    PROXY_SECRET,
+  );
+
+  for (const limiter of [runtime.login, runtime.register]) {
+    const status = async (req) => (await run(limiter, req)).res.statusCode;
+
+    assert.equal(await status(proxied("198.51.100.1")), 200);
+    assert.equal(await status(proxied("198.51.100.1")), 429);
+    assert.equal(await status(proxied("198.51.100.2")), 200);
+
+    // A forged address does not buy a new quota.
+    assert.equal(await status(proxied("198.51.100.3", "forged")), 200);
+    assert.equal(await status(proxied("198.51.100.4", "forged")), 429);
+  }
+
+  await runtime.close();
 });
 
 // --- Pool exhausted (P2024) -----------------------------------------------------

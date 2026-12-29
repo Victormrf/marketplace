@@ -1,0 +1,14 @@
+# Nothing enters the build context unless it is listed here, so .env files,
+# node_modules, dist, tests, load/, docs and local tools stay out of the image.
+*
+
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
+!prisma/schema.prisma
+!prisma/migrations
+
+# Never, not even inside an allowed directory.
+**/.env*
+**/node_modules
