@@ -1,0 +1,53 @@
+# Creates the stores and products of the public demonstration. Run it by hand,
+# once, after the migration. Running it again only adds what is missing: it
+# never changes nor deletes a record, not even the password of the stores.
+name: Create demo catalog
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-demo-catalog
+  cancel-in-progress: false
+
+jobs:
+  create:
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: nodejs-backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.21.0
+          package-manager-cache: false
+      - name: Install production dependencies
+        run: npm ci --omit=dev --no-audit --no-fund
+      # GitHub masks only the whole secret; errors may name these parts of it.
+      - name: Mask the parts of the database URL
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          node -e '
+            const value = process.env.DATABASE_URL;
+            const url = URL.canParse(value) ? new URL(value) : {};
+            for (const part of [url.hostname, url.username, url.password]) {
+              if (part) console.log(`::add-mask::${part}`);
+            }
+          '
+      - name: Create the missing records
+        env:
+          NODE_ENV: production
+          # Pooled Neon connection, the same as in the API.
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_CONNECTION_LIMIT: "2"
+          DEMO_SELLER_PASSWORD: ${{ secrets.DEMO_SELLER_PASSWORD }}
+        run: node dist/jobs/demoCatalogJob.js

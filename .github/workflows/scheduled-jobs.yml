@@ -1,6 +1,7 @@
-# Runs the delivery progression and the provider reconciliation, which have no
-# worker in the free deploy. The schedule stays off until the repository
-# variable SCHEDULED_JOBS_ENABLED is "true"; a manual run always works.
+# Runs the delivery progression, the provider reconciliation and the
+# cancellation of unpaid orders, which have no worker in the free deploy. The
+# schedule stays off until the repository variable SCHEDULED_JOBS_ENABLED is
+# "true"; a manual run always works.
 name: Scheduled jobs
 
 on:
@@ -65,3 +66,11 @@ jobs:
           # The portfolio charges no one: payments are simulated.
           PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true"
         run: node dist/jobs/providerReconciliationJob.js
+      # After the reconciliation, which may still settle a pending attempt.
+      - name: Cancel unpaid orders
+        if: ${{ !cancelled() && steps.deliveries.outcome != 'skipped' }}
+        env:
+          NODE_ENV: production
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_CONNECTION_LIMIT: "2"
+        run: node dist/jobs/unpaidOrderCancellationJob.js
