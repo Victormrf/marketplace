@@ -52,6 +52,8 @@ const providerReconciliation_1 = require("../reconciliation/providerReconciliati
 const reconciliationConfig_1 = require("../reconciliation/reconciliationConfig");
 const reconciliationTargets_1 = require("../reconciliation/reconciliationTargets");
 const customErrors_1 = require("../utils/customErrors");
+const databaseFailure_1 = require("../utils/databaseFailure");
+const logger_1 = require("../utils/logger");
 /** `--payments`, `--refunds` (both when neither is given) and `--dry-run`. */
 function parseReconciliationArguments(args) {
     const allowed = new Set(["--payments", "--refunds", "--dry-run"]);
@@ -114,11 +116,24 @@ function main() {
             });
         }
         catch (error) {
-            console.error("Provider reconciliation job failed:", error instanceof Error ? error.message : "unknown error");
+            if (error instanceof customErrors_1.ValidationError) {
+                // Written by this application about its own arguments and settings.
+                console.error("Provider reconciliation job failed:", error.message);
+            }
+            else {
+                // Only the code: the original may name the host, the query or its data.
+                logger_1.logger.error("reconciliation.run.failed", {
+                    code: (0, databaseFailure_1.jobFailureCode)(error, "UNEXPECTED_RECONCILIATION_ERROR"),
+                });
+            }
+            // The caller exits right away, which could cut a line still in the pipe.
+            yield new Promise((resolve) => {
+                process.stderr.write("", () => resolve());
+            });
             exitCode = 1;
         }
         finally {
-            yield db_1.default.$disconnect();
+            yield db_1.default.$disconnect().catch(() => undefined);
         }
         return exitCode;
     });

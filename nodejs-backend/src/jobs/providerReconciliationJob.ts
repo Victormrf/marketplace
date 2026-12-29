@@ -12,6 +12,8 @@ import type {
 import { reconciliationConfig } from "../reconciliation/reconciliationConfig";
 import { defaultReconciliationTargets } from "../reconciliation/reconciliationTargets";
 import { ValidationError } from "../utils/customErrors";
+import { jobFailureCode } from "../utils/databaseFailure";
+import { logger } from "../utils/logger";
 
 export type ReconciliationArguments = {
   kinds: readonly ReconciliationKind[];
@@ -104,13 +106,22 @@ async function main(): Promise<number> {
       );
     });
   } catch (error) {
-    console.error(
-      "Provider reconciliation job failed:",
-      error instanceof Error ? error.message : "unknown error",
-    );
+    if (error instanceof ValidationError) {
+      // Written by this application about its own arguments and settings.
+      console.error("Provider reconciliation job failed:", error.message);
+    } else {
+      // Only the code: the original may name the host, the query or its data.
+      logger.error("reconciliation.run.failed", {
+        code: jobFailureCode(error, "UNEXPECTED_RECONCILIATION_ERROR"),
+      });
+    }
+    // The caller exits right away, which could cut a line still in the pipe.
+    await new Promise<void>((resolve) => {
+      process.stderr.write("", () => resolve());
+    });
     exitCode = 1;
   } finally {
-    await prisma.$disconnect();
+    await prisma.$disconnect().catch(() => undefined);
   }
 
   return exitCode;

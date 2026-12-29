@@ -1,11 +1,10 @@
 // First import: loads .env and validates the environment before any other module reads it.
 import "../config/bootstrap";
-import { Prisma } from "@prisma/client";
 import prisma from "../config/db";
 import { DeliveryRepository } from "../repositories/deliveryRepository";
 import { DeliveryService } from "../services/deliveryService";
+import { jobFailureCode } from "../utils/databaseFailure";
 import { logger } from "../utils/logger";
-import type { LogCode } from "../utils/logger";
 import {
   discoverDeliveryProgressionJobs,
   processDeliveryProgressionJob,
@@ -22,24 +21,14 @@ export async function updateDeliveryStatuses(
   }
 }
 
-function failureCode(error: unknown): LogCode {
-  // Outside a transaction Prisma reports an unreachable database without a code.
-  if (
-    error instanceof Prisma.PrismaClientInitializationError &&
-    !error.errorCode
-  ) {
-    return "DATABASE_UNAVAILABLE";
-  }
-
-  return classifyDeliveryFailure(error).code;
-}
-
 async function main(): Promise<void> {
   try {
     await updateDeliveryStatuses();
   } catch (error) {
     // Only the code: the original may name the host, the query or its data.
-    logger.error("delivery.status_job.failed", { code: failureCode(error) });
+    logger.error("delivery.status_job.failed", {
+      code: jobFailureCode(error, classifyDeliveryFailure(error).code),
+    });
     process.exitCode = 1;
   } finally {
     await prisma.$disconnect().catch(() => undefined);

@@ -1,6 +1,5 @@
 import { Queue, Worker, UnrecoverableError } from "bullmq";
 import type { Job, JobsOptions } from "bullmq";
-import { Prisma } from "@prisma/client";
 import { processDeliveryProgressionJob } from "./deliveryProgression";
 import {
   deliveryProgressionJobId,
@@ -12,6 +11,7 @@ import type {
 } from "../types/deliveryProgression";
 import type { DeliveryQueueConfig } from "../config/deliveryQueueConfig";
 import { ValidationError } from "../utils/customErrors";
+import { databaseFailureCode } from "../utils/databaseFailure";
 import { logger } from "../utils/logger";
 import type { Logger } from "../utils/logger";
 
@@ -43,20 +43,9 @@ export function classifyDeliveryFailure(error: unknown): {
   if (error instanceof ValidationError) {
     return { code: "INVALID_DELIVERY_JOB", transient: false };
   }
-  const code =
-    error instanceof Prisma.PrismaClientKnownRequestError
-      ? error.code
-      : error instanceof Prisma.PrismaClientInitializationError
-        ? error.errorCode
-        : undefined;
-  if (code === "P1001" || code === "P1017") {
-    return { code: "DATABASE_UNAVAILABLE", transient: true };
-  }
-  if (["P1002", "P1008", "P2024"].includes(code ?? "")) {
-    return { code: "DATABASE_TIMEOUT", transient: true };
-  }
-  if (code === "P2034") {
-    return { code: "DATABASE_RETRYABLE_CONFLICT", transient: true };
+  const code = databaseFailureCode(error);
+  if (code) {
+    return { code, transient: true };
   }
   return { code: "UNEXPECTED_DELIVERY_JOB_ERROR", transient: false };
 }

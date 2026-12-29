@@ -26,10 +26,10 @@ exports.createDeliveryWorker = createDeliveryWorker;
 exports.queueDeadline = queueDeadline;
 exports.closeDeliveryWorker = closeDeliveryWorker;
 const bullmq_1 = require("bullmq");
-const client_1 = require("@prisma/client");
 const deliveryProgression_1 = require("./deliveryProgression");
 const deliveryProgression_2 = require("../types/deliveryProgression");
 const customErrors_1 = require("../utils/customErrors");
+const databaseFailure_1 = require("../utils/databaseFailure");
 const logger_1 = require("../utils/logger");
 var deliveryQueueConfig_1 = require("../config/deliveryQueueConfig");
 Object.defineProperty(exports, "deliveryQueueConfig", { enumerable: true, get: function () { return deliveryQueueConfig_1.deliveryQueueConfig; } });
@@ -53,19 +53,9 @@ function classifyDeliveryFailure(error) {
     if (error instanceof customErrors_1.ValidationError) {
         return { code: "INVALID_DELIVERY_JOB", transient: false };
     }
-    const code = error instanceof client_1.Prisma.PrismaClientKnownRequestError
-        ? error.code
-        : error instanceof client_1.Prisma.PrismaClientInitializationError
-            ? error.errorCode
-            : undefined;
-    if (code === "P1001" || code === "P1017") {
-        return { code: "DATABASE_UNAVAILABLE", transient: true };
-    }
-    if (["P1002", "P1008", "P2024"].includes(code !== null && code !== void 0 ? code : "")) {
-        return { code: "DATABASE_TIMEOUT", transient: true };
-    }
-    if (code === "P2034") {
-        return { code: "DATABASE_RETRYABLE_CONFLICT", transient: true };
+    const code = (0, databaseFailure_1.databaseFailureCode)(error);
+    if (code) {
+        return { code, transient: true };
     }
     return { code: "UNEXPECTED_DELIVERY_JOB_ERROR", transient: false };
 }
