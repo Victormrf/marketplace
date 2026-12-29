@@ -60,6 +60,79 @@ function whereFor(
   };
 }
 
+/** Locks the order first, as every payment write does, then reads the attempt. */
+async function lockOrderAndReadAttempt(
+  tx: Prisma.TransactionClient,
+  id: string,
+): Promise<PaymentAttemptRecord | null> {
+  const identity = await tx.paymentAttempt.findUnique({
+    where: { id },
+    select: { orderId: true },
+  });
+  if (!identity) return null;
+  await tx.$queryRaw`SELECT "id" FROM "order" WHERE "id" = ${identity.orderId} FOR UPDATE`;
+  return tx.paymentAttempt.findUnique({
+    where: { id },
+    select: paymentSelect,
+  });
+}
+
+/**
+ * Turns the order's ACTIVE reservations into a sale. Inventories are locked in
+ * ascending id, the checkout order, so both can run together without deadlock.
+ * `expiresAt` is not checked: a reservation still ACTIVE still holds the stock.
+ */
+async function commitReservedStock(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+): Promise<void> {
+  await tx.$queryRaw`
+    SELECT "id" FROM "inventory"
+    WHERE "id" IN (
+      SELECT r."inventoryId"
+      FROM "inventory_reservation" r
+      JOIN "order_item" oi ON oi."id" = r."orderItemId"
+      JOIN "seller_order" so ON so."id" = oi."sellerOrderId"
+      WHERE so."orderId" = ${orderId} AND r."status" = 'ACTIVE'
+    )
+    ORDER BY "id" ASC
+    FOR UPDATE
+  `;
+  const reservations = await tx.inventoryReservation.findMany({
+    where: { status: "ACTIVE", orderItem: { sellerOrder: { orderId } } },
+    select: { id: true, inventoryId: true, orderItemId: true, quantity: true },
+    orderBy: [{ inventoryId: "asc" }, { id: "asc" }],
+  });
+  for (const reservation of reservations) {
+    const committed = await tx.inventoryReservation.updateMany({
+      where: { id: reservation.id, status: "ACTIVE" },
+      data: { status: "COMMITTED", committedAt: new Date() },
+    });
+    if (committed.count !== 1)
+      throw new ConflictError("Stock reservation changed concurrently");
+    const inventory = await tx.inventory.update({
+      where: { id: reservation.inventoryId },
+      data: {
+        onHandQuantity: { decrement: reservation.quantity },
+        reservedQuantity: { decrement: reservation.quantity },
+      },
+      select: { onHandQuantity: true, reservedQuantity: true },
+    });
+    await tx.inventoryMovement.create({
+      data: {
+        inventoryId: reservation.inventoryId,
+        orderItemId: reservation.orderItemId,
+        movementType: "SALE_COMMIT",
+        onHandDelta: -reservation.quantity,
+        reservedDelta: -reservation.quantity,
+        onHandAfter: inventory.onHandQuantity,
+        reservedAfter: inventory.reservedQuantity,
+        reason: "Payment captured",
+      },
+    });
+  }
+}
+
 export class PaymentAttemptRepository {
   constructor(
     private readonly testHooks: {
@@ -325,69 +398,108 @@ export class PaymentAttemptRepository {
       });
     });
   }
+  /** Captures an attempt the provider confirmed after answering `pending`. */
   async capture(id: string): Promise<PaymentAttemptRecord | null> {
     return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-      const identity = await tx.paymentAttempt.findUnique({
-        where: { id },
-        select: { orderId: true },
-      });
-      if (!identity) return null;
-      await tx.$queryRaw`SELECT "id" FROM "order" WHERE "id" = ${identity.orderId} FOR UPDATE`;
-      const attempt = await tx.paymentAttempt.findUnique({
-        where: { id },
-        select: paymentSelect,
-      });
+      const attempt = await lockOrderAndReadAttempt(tx, id);
       if (!attempt) return null;
       if (attempt.status === "CAPTURED") return attempt;
       if (attempt.status !== "AUTHORIZED")
         throw new ConflictError("Only authorized attempts can be captured");
-      const order = await tx.order.findUnique({
-        where: { id: attempt.orderId },
-        select: { status: true, totalInCents: true },
+      return this.applyCapture(tx, attempt, {
+        capturedAt: attempt.capturedAt ?? new Date(),
       });
-      if (!order || order.status !== "PENDING_PAYMENT")
-        throw new ConflictError("Order is not capturable");
-      if (attempt.amountInCents !== order.totalInCents)
+    });
+  }
+  /**
+   * Records a provider answer that already captured the charge. The reference
+   * goes in the same transaction as every other effect: a failure leaves the
+   * attempt CREATED without a reference, which is what reconciliation finds.
+   */
+  async captureProvisioned(
+    id: string,
+    providerReference: string,
+  ): Promise<PaymentAttemptRecord> {
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      const attempt = await lockOrderAndReadAttempt(tx, id);
+      if (!attempt) throw new ConflictError("Payment attempt not found");
+      if (
+        attempt.providerReference !== null &&
+        attempt.providerReference !== providerReference
+      )
         throw new ConflictError(
-          "Payment attempt amount does not match order total",
+          "Payment attempt already has another provider reference",
         );
-      const otherCaptured = await tx.paymentAttempt.count({
-        where: {
-          orderId: attempt.orderId,
-          status: "CAPTURED",
-          id: { not: id },
-        },
+      // A repeated answer finds the first one already applied.
+      if (attempt.status === "CAPTURED") return attempt;
+      if (attempt.status !== "CREATED")
+        throw new ConflictError("Only CREATED attempts can be provisioned");
+      const now = new Date();
+      return this.applyCapture(tx, attempt, {
+        providerReference,
+        authorizedAt: now,
+        capturedAt: now,
       });
-      if (otherCaptured > 0)
-        throw new ConflictError("Order already has a captured payment attempt");
-      const updated = await tx.paymentAttempt.updateMany({
-        where: { id, status: "AUTHORIZED", amountInCents: order.totalInCents },
-        data: {
-          status: "CAPTURED",
-          capturedAt: attempt.capturedAt ?? new Date(),
-        },
-      });
-      if (updated.count !== 1)
-        throw new ConflictError("Payment attempt changed concurrently");
-      await this.testHooks.beforeOrderConfirmation?.();
-      const orderUpdated = await tx.order.updateMany({
-        where: { id: attempt.orderId, status: "PENDING_PAYMENT" },
-        data: { status: "CONFIRMED", confirmedAt: new Date() },
-      });
-      if (orderUpdated.count !== 1)
-        throw new ConflictError("Order changed concurrently");
-      await tx.orderStatusHistory.create({
-        data: {
-          orderId: attempt.orderId,
-          fromStatus: "PENDING_PAYMENT",
-          toStatus: "CONFIRMED",
-          reason: "Payment captured in full",
-        },
-      });
-      return tx.paymentAttempt.findUnique({
-        where: { id },
-        select: paymentSelect,
-      });
+    });
+  }
+  /**
+   * The capture rules, shared by both paths: the attempt, the stock and the
+   * order change together. The caller holds the order lock and has checked the
+   * status the attempt comes from.
+   */
+  private async applyCapture(
+    tx: Prisma.TransactionClient,
+    attempt: PaymentAttemptRecord,
+    data: Prisma.PaymentAttemptUpdateManyMutationInput,
+  ): Promise<PaymentAttemptRecord> {
+    const order = await tx.order.findUnique({
+      where: { id: attempt.orderId },
+      select: { status: true, totalInCents: true },
+    });
+    if (!order || order.status !== "PENDING_PAYMENT")
+      throw new ConflictError("Order is not capturable");
+    if (attempt.amountInCents !== order.totalInCents)
+      throw new ConflictError(
+        "Payment attempt amount does not match order total",
+      );
+    const otherCaptured = await tx.paymentAttempt.count({
+      where: {
+        orderId: attempt.orderId,
+        status: "CAPTURED",
+        id: { not: attempt.id },
+      },
+    });
+    if (otherCaptured > 0)
+      throw new ConflictError("Order already has a captured payment attempt");
+    const updated = await tx.paymentAttempt.updateMany({
+      where: {
+        id: attempt.id,
+        status: attempt.status,
+        amountInCents: order.totalInCents,
+      },
+      data: { ...data, status: "CAPTURED" },
+    });
+    if (updated.count !== 1)
+      throw new ConflictError("Payment attempt changed concurrently");
+    await commitReservedStock(tx, attempt.orderId);
+    await this.testHooks.beforeOrderConfirmation?.();
+    const orderUpdated = await tx.order.updateMany({
+      where: { id: attempt.orderId, status: "PENDING_PAYMENT" },
+      data: { status: "CONFIRMED", confirmedAt: new Date() },
+    });
+    if (orderUpdated.count !== 1)
+      throw new ConflictError("Order changed concurrently");
+    await tx.orderStatusHistory.create({
+      data: {
+        orderId: attempt.orderId,
+        fromStatus: "PENDING_PAYMENT",
+        toStatus: "CONFIRMED",
+        reason: "Payment captured in full",
+      },
+    });
+    return tx.paymentAttempt.findUniqueOrThrow({
+      where: { id: attempt.id },
+      select: paymentSelect,
     });
   }
 }

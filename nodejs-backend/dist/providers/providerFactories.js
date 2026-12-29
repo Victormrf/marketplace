@@ -19,6 +19,8 @@ function createPaymentProvider(options = {}) {
     const scenarios = (_a = options.scenarios) !== null && _a !== void 0 ? _a : (0, simulatedScenarios_1.providerScenarioConfig)();
     return new resilientPaymentProvider_1.ResilientPaymentProvider(new paymentProvider_1.DevPaymentProvider({
         scenario: scenarios.payment,
+        // The simulator has no later confirmation, so it settles at once.
+        captureStatus: "captured",
         latencyMs: scenarios.latencyMs,
         hangMs: scenarios.hangMs,
         wait: (_b = options.simulatorWait) !== null && _b !== void 0 ? _b : simulatedScenarios_1.realWait,

@@ -110,10 +110,15 @@ export class PaymentService {
       throw error;
     }
     return dto(
-      await this.repository.setProviderReference(
-        local.id,
-        external.providerReference,
-      ),
+      external.captureStatus === "captured"
+        ? await this.repository.captureProvisioned(
+            local.id,
+            external.providerReference,
+          )
+        : await this.repository.setProviderReference(
+            local.id,
+            external.providerReference,
+          ),
     );
   }
   async listAttempts(

@@ -47,6 +47,8 @@ export function createPaymentProvider(
   return new ResilientPaymentProvider(
     new DevPaymentProvider({
       scenario: scenarios.payment,
+      // The simulator has no later confirmation, so it settles at once.
+      captureStatus: "captured",
       latencyMs: scenarios.latencyMs,
       hangMs: scenarios.hangMs,
       wait: options.simulatorWait ?? realWait,

@@ -66,7 +66,19 @@ test("payment success keeps the current reference derived from the attempt id", 
   assert.deepEqual(result, {
     provider: "DEV_SIMULATOR",
     providerReference: `dev_${digest(paymentInput.paymentAttemptId)}`,
+    captureStatus: "pending",
   });
+});
+
+test("the simulator answers the capture status chosen by its option", async () => {
+  for (const captureStatus of ["captured", "pending"]) {
+    const provider = new DevPaymentProvider({ captureStatus });
+    const first = await provider.createAttempt(paymentInput);
+    const repeated = await provider.createAttempt(paymentInput);
+
+    assert.equal(first.captureStatus, captureStatus);
+    assert.deepEqual(repeated, first);
+  }
 });
 
 test("refund success keeps the current reference derived from the refund id", async () => {
@@ -429,6 +441,23 @@ test("factories wrap simulators built with the configured plan and timings", asy
     { scenario: "slow" },
     { scenario: "decline" },
   ]);
+});
+
+test("the factory used by the API and the job answers captured", async () => {
+  const payment = createPaymentProvider({
+    scenarios: providerScenarioConfig({
+      PAYMENT_PROVIDER_SCENARIO: "unknown_after_processing,success",
+    }),
+  });
+
+  await assert.rejects(
+    () => payment.createAttempt(paymentInput),
+    PaymentProviderUnknownResultError,
+  );
+  assert.equal(
+    (await payment.createAttempt(paymentInput)).captureStatus,
+    "captured",
+  );
 });
 
 test("factories without variables return success simulators", async () => {

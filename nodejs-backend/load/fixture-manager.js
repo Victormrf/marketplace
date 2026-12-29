@@ -568,11 +568,12 @@ async function graph(tx, manifest) {
     payments.every(
       (r) =>
         r.provider === "DEV_SIMULATOR" &&
-        r.status !== "CAPTURED" &&
+        (r.status !== "CAPTURED" ||
+          orders.find((o) => o.id === r.orderId).status === "CONFIRMED") &&
         (!r.providerReference || r.providerReference.startsWith("dev_")) &&
         r.amountInCents === orders.find((o) => o.id === r.orderId).totalInCents,
     ),
-    "external, captured or inconsistent payment",
+    "external or inconsistent payment",
   );
   const refunds = await select("refund", {
     paymentAttemptId: { in: map.paymentAttempt },

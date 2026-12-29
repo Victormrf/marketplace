@@ -110,13 +110,16 @@ function simulated(manifest) {
         id: `attempt-${state.attempts.length}`,
         orderId: customer.orderId,
         method: "PIX",
-        status: "CREATED",
+        status: "CAPTURED",
         provider: "DEV_SIMULATOR",
         providerReference: `dev_${customer.orderId}`,
         amountInCents: product.priceInCents,
         currency: "BRL",
       };
       state.attempts.push(attempt);
+      state.orders.find((o) => o.id === customer.orderId).status = "CONFIRMED";
+      inventory.onHandQuantity -= 1;
+      inventory.reservedQuantity -= 1;
       return { status: 201, body: attempt };
     }
     throw new Error("Unexpected simulated endpoint");
@@ -226,16 +229,22 @@ test("full payment creates one active attempt and blocks duplicate requests", as
   assert.equal(result.expectedConflicts, 3);
   assert.equal(fake.state.attempts.length, 1);
   assert.ok(fake.calls.every((r) => Object.keys(r.body).join() === "method"));
-  assert.ok(fake.state.orders.every((o) => o.status === "PENDING_PAYMENT"));
+  assert.deepEqual(fake.state.orders.map((o) => o.status).sort(), [
+    "CONFIRMED",
+    "PENDING_PAYMENT",
+    "PENDING_PAYMENT",
+    "PENDING_PAYMENT",
+  ]);
 });
 
-test("independent full payments do not become parcels or simulated capture", async () => {
+test("independent full payments are captured once each and do not become parcels", async () => {
   const { result, fake } = await execute("payment", {
     paymentVariant: "independent",
   });
   assert.equal(result.success, 4);
   assert.equal(fake.state.attempts.length, 4);
-  assert.ok(fake.state.attempts.every((a) => a.status === "CREATED"));
+  assert.ok(fake.state.orders.every((o) => o.status === "CONFIRMED"));
+  assert.ok(fake.state.attempts.every((a) => a.status === "CAPTURED"));
 });
 
 test("a generic 409 is never accepted as stock conflict", async () => {
