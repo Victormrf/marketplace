@@ -23,6 +23,7 @@ const logCodes = [
     "DATABASE_RETRYABLE_CONFLICT",
     "UNEXPECTED_DELIVERY_JOB_ERROR",
     "UNEXPECTED_RECONCILIATION_ERROR",
+    "UNEXPECTED_ORDER_CANCELLATION_ERROR",
     "QUEUE_UNAVAILABLE",
     "QUEUE_PUBLICATION_FAILED",
     "WORKER_SHUTDOWN_INCOMPLETE",
@@ -72,6 +73,8 @@ const events = [
     "reconciliation.run.completed",
     "reconciliation.run.failed",
     "reconciliation.record.stale",
+    "order.cancellation.failed",
+    "order.cancellation.run.failed",
     "database.pool.configured",
     "rate_limit.store.failed",
 ];

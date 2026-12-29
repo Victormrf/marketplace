@@ -9,6 +9,7 @@ import type {
   ReconciliationCursor,
 } from "../types/reconciliation";
 import { ConflictError } from "../utils/customErrors";
+import { lockActiveReservations } from "./activeReservations";
 
 const paymentSelect = {
   id: true,
@@ -78,31 +79,14 @@ async function lockOrderAndReadAttempt(
 }
 
 /**
- * Turns the order's ACTIVE reservations into a sale. Inventories are locked in
- * ascending id, the checkout order, so both can run together without deadlock.
+ * Turns the order's ACTIVE reservations into a sale.
  * `expiresAt` is not checked: a reservation still ACTIVE still holds the stock.
  */
 async function commitReservedStock(
   tx: Prisma.TransactionClient,
   orderId: string,
 ): Promise<void> {
-  await tx.$queryRaw`
-    SELECT "id" FROM "inventory"
-    WHERE "id" IN (
-      SELECT r."inventoryId"
-      FROM "inventory_reservation" r
-      JOIN "order_item" oi ON oi."id" = r."orderItemId"
-      JOIN "seller_order" so ON so."id" = oi."sellerOrderId"
-      WHERE so."orderId" = ${orderId} AND r."status" = 'ACTIVE'
-    )
-    ORDER BY "id" ASC
-    FOR UPDATE
-  `;
-  const reservations = await tx.inventoryReservation.findMany({
-    where: { status: "ACTIVE", orderItem: { sellerOrder: { orderId } } },
-    select: { id: true, inventoryId: true, orderItemId: true, quantity: true },
-    orderBy: [{ inventoryId: "asc" }, { id: "asc" }],
-  });
+  const reservations = await lockActiveReservations(tx, orderId);
   for (const reservation of reservations) {
     const committed = await tx.inventoryReservation.updateMany({
       where: { id: reservation.id, status: "ACTIVE" },

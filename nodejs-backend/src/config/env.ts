@@ -54,7 +54,8 @@ export type ProcessKind =
   | "delivery-publisher"
   | "delivery-queue-admin"
   | "delivery-status-updater"
-  | "provider-reconciliation";
+  | "provider-reconciliation"
+  | "unpaid-order-cancellation";
 
 export type EnvironmentReport = {
   /** One line per failed check: variable names and reason, never a value. */
@@ -284,7 +285,7 @@ type ProcessProfile = {
   checks: readonly Check[];
   productionChecks?: readonly Check[];
   opensDatabase: boolean;
-  /** These processes already refused to run without DATABASE_URL. */
+  /** These processes refuse to run without DATABASE_URL in any environment. */
   alwaysNeedsDatabaseUrl?: boolean;
   usesProviders?: boolean;
 };
@@ -327,6 +328,11 @@ const PROFILES: Record<ProcessKind, ProcessProfile> = {
     checks: [RECONCILIATION_CHECK, ...PROVIDER_CHECKS],
     opensDatabase: true,
     usesProviders: true,
+  },
+  "unpaid-order-cancellation": {
+    checks: [],
+    opensDatabase: true,
+    alwaysNeedsDatabaseUrl: true,
   },
 };
 

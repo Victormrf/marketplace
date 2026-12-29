@@ -30,6 +30,7 @@ const ALL_KINDS = [
   "delivery-queue-admin",
   "delivery-status-updater",
   "provider-reconciliation",
+  "unpaid-order-cancellation",
 ];
 
 function productionApi(overrides = {}) {
@@ -351,6 +352,7 @@ test("the database is required only by the processes that open it", () => {
     "delivery-worker",
     "delivery-discovery-worker",
     "delivery-publisher",
+    "unpaid-order-cancellation",
   ]) {
     assertOneError(kind, env, /^DATABASE_URL is required$/);
   }
@@ -403,6 +405,10 @@ test("entrypoints map to a process and anything else to none", () => {
     kindOf("jobs/providerReconciliationJob.js"),
     "provider-reconciliation",
   );
+  assert.equal(
+    kindOf("jobs/unpaidOrderCancellationJob.js"),
+    "unpaid-order-cancellation",
+  );
   assert.equal(kindOf("config/env.js"), undefined);
   assert.equal(processKind(undefined, []), undefined);
   assert.equal(processKind(__filename, []), undefined);
@@ -416,6 +422,7 @@ test("every entrypoint imports the bootstrap before anything else", () => {
     "jobs/deliveryQueuePublisher.ts",
     "jobs/deliveryStatusUpdater.ts",
     "jobs/providerReconciliationJob.ts",
+    "jobs/unpaidOrderCancellationJob.ts",
   ];
 
   for (const file of entrypoints) {

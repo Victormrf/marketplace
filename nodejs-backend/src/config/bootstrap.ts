@@ -48,6 +48,8 @@ export function processKind(
       return "delivery-status-updater";
     case "jobs/providerReconciliationJob":
       return "provider-reconciliation";
+    case "jobs/unpaidOrderCancellationJob":
+      return "unpaid-order-cancellation";
     default:
       return undefined;
   }

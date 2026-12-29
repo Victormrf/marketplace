@@ -250,6 +250,11 @@ const PROFILES = {
         opensDatabase: true,
         usesProviders: true,
     },
+    "unpaid-order-cancellation": {
+        checks: [],
+        opensDatabase: true,
+        alwaysNeedsDatabaseUrl: true,
+    },
 };
 /** NODE_ENV alone does not tell which variable to fix. */
 function namesVariable(message, check) {

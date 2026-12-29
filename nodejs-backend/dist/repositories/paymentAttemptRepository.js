@@ -15,6 +15,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.PaymentAttemptRepository = void 0;
 const db_1 = __importDefault(require("../config/db"));
 const customErrors_1 = require("../utils/customErrors");
+const activeReservations_1 = require("./activeReservations");
 const paymentSelect = {
     id: true,
     orderId: true,
@@ -57,29 +58,12 @@ function lockOrderAndReadAttempt(tx, id) {
     });
 }
 /**
- * Turns the order's ACTIVE reservations into a sale. Inventories are locked in
- * ascending id, the checkout order, so both can run together without deadlock.
+ * Turns the order's ACTIVE reservations into a sale.
  * `expiresAt` is not checked: a reservation still ACTIVE still holds the stock.
  */
 function commitReservedStock(tx, orderId) {
     return __awaiter(this, void 0, void 0, function* () {
-        yield tx.$queryRaw `
-    SELECT "id" FROM "inventory"
-    WHERE "id" IN (
-      SELECT r."inventoryId"
-      FROM "inventory_reservation" r
-      JOIN "order_item" oi ON oi."id" = r."orderItemId"
-      JOIN "seller_order" so ON so."id" = oi."sellerOrderId"
-      WHERE so."orderId" = ${orderId} AND r."status" = 'ACTIVE'
-    )
-    ORDER BY "id" ASC
-    FOR UPDATE
-  `;
-        const reservations = yield tx.inventoryReservation.findMany({
-            where: { status: "ACTIVE", orderItem: { sellerOrder: { orderId } } },
-            select: { id: true, inventoryId: true, orderItemId: true, quantity: true },
-            orderBy: [{ inventoryId: "asc" }, { id: "asc" }],
-        });
+        const reservations = yield (0, activeReservations_1.lockActiveReservations)(tx, orderId);
         for (const reservation of reservations) {
             const committed = yield tx.inventoryReservation.updateMany({
                 where: { id: reservation.id, status: "ACTIVE" },

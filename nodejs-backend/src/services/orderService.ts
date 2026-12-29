@@ -34,8 +34,8 @@ import {
   ValidationError,
 } from "../utils/customErrors";
 
-// Only payment may confirm an order in this stage. Aggregate completion and cancellation
-// require reservation/payment coordination and remain disabled until their later stages.
+// Orders change status outside this service: the captured payment confirms, the
+// deliveries complete, and the unpaid order job cancels after the deadline.
 const internalOrderTransitions: Record<OrderStatus, readonly OrderStatus[]> = {
   PENDING_PAYMENT: [OrderStatus.CONFIRMED],
   CONFIRMED: [],
