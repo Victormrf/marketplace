@@ -996,7 +996,7 @@
     "Inventory distingue onHandQuantity (físico), reservedQuantity (comprometido) e availableQuantity = onHandQuantity - reservedQuantity. O checkout reserva; a captura do pagamento baixa os dois saldos com um movimento SALE_COMMIT.",
     "PaymentAttempt é cobrança integral da Order; tentativas FAILED/CANCELLED permitem retry, não parcelamento. A captura é interna ao provider/service e não há endpoint público de captura.",
     "Refund associa-se a PaymentAttempt, não a produto ou SellerOrder. A máquina é REQUESTED → PROCESSING → COMPLETED|DECLINED|FAILED; REQUESTED/PROCESSING/COMPLETED comprometem o saldo.",
-    "Order pública não possui endpoint de transição. Pagamento capturado confirma PENDING_PAYMENT; PARTIALLY_COMPLETED e COMPLETED vêm da entrega dos SellerOrders.",
+    "Order pública não possui endpoint de transição. Pagamento capturado confirma PENDING_PAYMENT; PARTIALLY_COMPLETED e COMPLETED vêm da entrega dos SellerOrders. CANCELLED vem de um job interno, que cancela o pedido sem pagamento em andamento depois que as reservas vencem.",
     "Delivery pertence a SellerOrder; SHIPPED e DELIVERED atualizam o SellerOrder e, na entrega, a Order, na mesma transação.",
     "A ponte Next /api é uma camada same-origin do frontend que encaminha cookie HttpOnly, valida origem e allowlists; não é backend API e não é descrita como rotas neste documento."
   ]
