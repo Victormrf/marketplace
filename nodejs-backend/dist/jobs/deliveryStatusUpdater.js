@@ -22,10 +22,10 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.updateDeliveryStatuses = updateDeliveryStatuses;
 // First import: loads .env and validates the environment before any other module reads it.
 require("../config/bootstrap");
-const client_1 = require("@prisma/client");
 const db_1 = __importDefault(require("../config/db"));
 const deliveryRepository_1 = require("../repositories/deliveryRepository");
 const deliveryService_1 = require("../services/deliveryService");
+const databaseFailure_1 = require("../utils/databaseFailure");
 const logger_1 = require("../utils/logger");
 const deliveryProgression_1 = require("./deliveryProgression");
 const deliveryQueue_1 = require("./deliveryQueue");
@@ -49,14 +49,6 @@ function updateDeliveryStatuses() {
         }
     });
 }
-function failureCode(error) {
-    // Outside a transaction Prisma reports an unreachable database without a code.
-    if (error instanceof client_1.Prisma.PrismaClientInitializationError &&
-        !error.errorCode) {
-        return "DATABASE_UNAVAILABLE";
-    }
-    return (0, deliveryQueue_1.classifyDeliveryFailure)(error).code;
-}
 function main() {
     return __awaiter(this, void 0, void 0, function* () {
         try {
@@ -64,7 +56,9 @@ function main() {
         }
         catch (error) {
             // Only the code: the original may name the host, the query or its data.
-            logger_1.logger.error("delivery.status_job.failed", { code: failureCode(error) });
+            logger_1.logger.error("delivery.status_job.failed", {
+                code: (0, databaseFailure_1.jobFailureCode)(error, (0, deliveryQueue_1.classifyDeliveryFailure)(error).code),
+            });
             process.exitCode = 1;
         }
         finally {

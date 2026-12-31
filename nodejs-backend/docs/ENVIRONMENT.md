@@ -50,6 +50,8 @@ continuam valendo os validadores que cada módulo já executa ao carregar.
 | Consultar ou remover | `queue:deliveries:status`, `schedule:deliveries:status`, `schedule:deliveries:remove` | Não | Fila |
 | Atualizador de status | `job:deliveries` | Sim | — |
 | Reconciliação | `job:providers:reconcile` | Sim | Reconciliação e providers |
+| Cancelamento de pedidos não pagos | `job:orders:cancel-unpaid` | Sim | — |
+| Catálogo de demonstração | `job:demo:catalog` | Sim | Senha das lojas |
 
 Os formatos do pool (`DATABASE_*`) são conferidos em todos, porque todos carregam
 o cliente do banco.
@@ -90,7 +92,7 @@ serve em todos os ambientes.
 | `LOG_LEVEL` | Todos | — | `info` | Não | `debug`, `info`, `warn` ou `error`; inválido vira `info` |
 | `SHUTDOWN_TIMEOUT_MS` | API | — | `15000` | Não | Espera pelas requisições em andamento ao encerrar (1000–120000) |
 | `INSTANCE_ID` | API | — | sem cabeçalho | Não | Nome da instância em `X-Instance-Id` |
-| `DATABASE_URL` | Banco | produção; workers de delivery e publicador em todos | — | **Sim** (senha) | Conexão com o PostgreSQL |
+| `DATABASE_URL` | Banco | produção; workers de delivery, publicador, cancelamento e catálogo em todos | — | **Sim** (senha) | Conexão com o PostgreSQL |
 | `DATABASE_CONNECTION_LIMIT` | Banco | produção, se a URL não tiver `connection_limit` | `10` | Não | Tamanho do pool do processo (1–100); a URL vence |
 | `DATABASE_POOL_TIMEOUT_S` | Banco | — | `10` | Não | Espera por uma conexão livre, em segundos (1–120) |
 | `JWT_SECRET` | API | produção | — | **Sim** | Assina e confere a sessão; igual em todas as instâncias |
@@ -129,6 +131,7 @@ serve em todos os ambientes.
 | `RECONCILE_MIN_AGE_MS` | Reconciliação | — | `60000` | Não | Idade mínima de um registro para ser tratado |
 | `RECONCILE_STALE_AFTER_MS` | Reconciliação | — | `43200000` | Não | Idade a partir da qual vai para revisão manual |
 | `RECONCILE_BATCH_SIZE` | Reconciliação | — | `100` | Não | Registros por lote (1–1000) |
+| `DEMO_SELLER_PASSWORD` | Catálogo de demonstração | todos | — | **Sim** | Senha inicial das duas lojas; de 12 caracteres a 72 bytes, diferente dos valores publicados no repositório |
 | `METRICS_ENABLED` | Todos (o endpoint é só da API) | — | `false` | Não | Liga as métricas; só `true` liga |
 | `METRICS_DB_INTERVAL_MS` | API | — | `30000` | Não | Intervalo da coleta do PostgreSQL; inválido usa o padrão |
 | `METRICS_DB_TIMEOUT_MS` | API | — | `2000` | Não | Prazo dessa coleta; inválido usa o padrão |
@@ -160,6 +163,27 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
   enviado e conta os visitantes pelo endereço do servidor Next.js.
 - O token usa HS256 e dura 1 hora, o mesmo prazo do cookie da API. Os dois saem de
   `SESSION_DURATION_SECONDS`, em `src/utils/jwt.ts`.
+
+## Jobs de pedidos não pagos e de demonstração
+
+**`job:orders:cancel-unpaid`** cancela os pedidos em `PENDING_PAYMENT` cujas reservas
+já venceram (15 minutos depois do checkout) e devolve a quantidade reservada.
+
+- Um pedido com tentativa em andamento ou capturada não é cancelado.
+- A última linha da saída traz só contagens: `cancelled`, `skipped` e `failed`.
+- Sai com 1 se algum pedido falhar ou se o banco estiver indisponível.
+- No deploy, roda no workflow `Scheduled jobs`, depois da reconciliação.
+
+**`job:demo:catalog`** cria 2 lojas fictícias com 12 produtos em estoque.
+
+- Só inclui o que falta. Nunca atualiza nem apaga: senha, preço, estoque e edições
+  feitas pela tela ficam como estão.
+- Mudar `DEMO_SELLER_PASSWORD` depois **não** troca a senha das contas já criadas.
+- As lojas entram com `vila-moringa@demo.invalid` e `rota-do-cerrado@demo.invalid`.
+- Se um desses e-mails for de outro usuário, nada é gravado e o código é
+  `DEMO_CATALOG_EMAIL_CONFLICT`.
+- Em produção, roda pelo workflow manual `Create demo catalog`. Antes, o responsável
+  cria o secret `DEMO_SELLER_PASSWORD` no environment `production`.
 
 ## Orçamento de conexões
 
@@ -258,6 +282,7 @@ repositório.
 | --- | --- | --- |
 | `MIGRATION_DATABASE_URL` | Secret | Neon por conexão **direta**, sem `-pooler` nem `pgbouncer=true` |
 | `DATABASE_URL` | Secret | A mesma URL com pool do Render, usada pelos jobs |
+| `DEMO_SELLER_PASSWORD` | Secret | Senha das lojas de demonstração, usada só pelo workflow `Create demo catalog` |
 | `SCHEDULED_JOBS_ENABLED` | Variável | `true` liga o agendamento; a execução manual não depende dela |
 
 A migration precisa da conexão direta porque o Prisma usa um advisory lock de
@@ -273,6 +298,8 @@ O [`Dockerfile`](../Dockerfile) gera uma imagem só. O comando define o processo
 | Migration | `./node_modules/.bin/prisma migrate deploy` |
 | Avanço de deliveries | `node dist/jobs/deliveryStatusUpdater.js` |
 | Reconciliação | `node dist/jobs/providerReconciliationJob.js` |
+| Cancelamento de pedidos não pagos | `node dist/jobs/unpaidOrderCancellationJob.js` |
+| Catálogo de demonstração | `node dist/jobs/demoCatalogJob.js` |
 | Worker de progressão | `node dist/jobs/deliveryQueueWorker.js` |
 | Worker de descoberta | `node dist/jobs/deliveryDiscoveryRunner.js worker` |
 | Configurar descoberta | `node dist/jobs/deliveryDiscoveryRunner.js configure` |

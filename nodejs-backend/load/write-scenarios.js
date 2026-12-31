@@ -200,7 +200,7 @@ async function run({
           assert.equal(response.body.amountInCents, product.priceInCents);
           assert.equal(response.body.currency, "BRL");
           assert.equal(response.body.method, "PIX");
-          assert.equal(response.body.status, "CREATED");
+          assert.equal(response.body.status, "CAPTURED");
           assert.equal(response.body.provider, "DEV_SIMULATOR");
           assert.ok(response.body.providerReference?.startsWith("dev_"));
           summary.success += 1;
@@ -278,13 +278,19 @@ async function run({
       assert.ok(
         state.attempts.every(
           (attempt) =>
-            attempt.status === "CREATED" &&
+            attempt.status === "CAPTURED" &&
             attempt.amountInCents ===
               state.orders.find((o) => o.id === attempt.orderId).totalInCents,
         ),
       );
       assert.ok(
-        state.orders.every((order) => order.status === "PENDING_PAYMENT"),
+        state.orders.every(
+          (order) =>
+            order.status ===
+            (state.attempts.some((attempt) => attempt.orderId === order.id)
+              ? "CONFIRMED"
+              : "PENDING_PAYMENT"),
+        ),
       );
     } else {
       const expected =

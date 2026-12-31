@@ -97,7 +97,9 @@ class PaymentService {
                         .catch(() => undefined);
                 throw error;
             }
-            return dto(yield this.repository.setProviderReference(local.id, external.providerReference));
+            return dto(external.captureStatus === "captured"
+                ? yield this.repository.captureProvisioned(local.id, external.providerReference)
+                : yield this.repository.setProviderReference(local.id, external.providerReference));
         });
     }
     listAttempts(user, orderId, filters, current, limit) {

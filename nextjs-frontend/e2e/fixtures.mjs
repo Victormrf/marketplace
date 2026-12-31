@@ -237,22 +237,21 @@ export async function checkout(page) {
   return page.url().split("/").at(-1);
 }
 
-export async function captureViaSimulatedCallback(attemptId) {
-  // A provider event is not a customer HTTP operation; use existing transaction rules.
-  const { PaymentService } = requireBackend(
-    "./dist/services/paymentService.js",
+/** Pays the order open on the page and returns the attempt the API answered. */
+export async function pay(page, orderId) {
+  await page
+    .getByRole("combobox", { name: "Método de pagamento", exact: true })
+    .selectOption("PIX");
+  const created = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/orders/${orderId}/payment-attempts`) &&
+      response.request().method() === "POST",
   );
-  const prisma = requireBackend("./dist/config/db.js").default;
-  try {
-    const service = new PaymentService();
-    const attempt = await prisma.paymentAttempt.findUniqueOrThrow({
-      where: { id: attemptId },
-    });
-    expect(attempt.provider).toBe("DEV_SIMULATOR");
-    await service.startProcessing(attemptId);
-    await service.authorize(attemptId, attempt.providerReference);
-    await service.capture(attemptId);
-  } finally {
-    await prisma.$disconnect();
-  }
+  await page
+    .getByRole("button", { name: "Iniciar tentativa", exact: true })
+    .click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  expect(response.request().postDataJSON()).toEqual({ method: "PIX" });
+  return response.json();
 }

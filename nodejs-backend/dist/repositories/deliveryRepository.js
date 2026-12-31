@@ -54,6 +54,78 @@ class DeliveryConcurrentChangeError extends customErrors_1.ConflictError {
     }
 }
 exports.DeliveryConcurrentChangeError = DeliveryConcurrentChangeError;
+/** Delivery statuses that move the SellerOrder. The others leave it as it is. */
+const sellerOrderAdvances = {
+    SHIPPED: {
+        target: "SHIPPED",
+        from: ["CONFIRMED", "PROCESSING"],
+        reason: "Delivery shipped",
+    },
+    DELIVERED: {
+        target: "DELIVERED",
+        from: ["CONFIRMED", "PROCESSING", "SHIPPED"],
+        reason: "Delivery completed",
+    },
+};
+/**
+ * Takes the delivery progress to its SellerOrder and, when it is delivered, to
+ * the Order. The caller already holds the delivery lock; locks always follow
+ * the order delivery, SellerOrder, Order.
+ */
+function advanceSellerOrder(tx, sellerOrderId, advance) {
+    return __awaiter(this, void 0, void 0, function* () {
+        const [sellerOrder] = yield tx.$queryRaw `SELECT "orderId", "status" FROM "seller_order" WHERE "id" = ${sellerOrderId} FOR UPDATE`;
+        if (!sellerOrder || !advance.from.includes(sellerOrder.status))
+            return;
+        const delivered = advance.target === "DELIVERED";
+        yield tx.sellerOrder.update({
+            where: { id: sellerOrderId },
+            data: Object.assign({ status: advance.target }, (delivered ? { completedAt: new Date() } : {})),
+        });
+        yield tx.sellerOrderStatusHistory.create({
+            data: {
+                sellerOrderId,
+                fromStatus: sellerOrder.status,
+                toStatus: advance.target,
+                reason: advance.reason,
+            },
+        });
+        if (delivered)
+            yield advanceOrder(tx, sellerOrder.orderId);
+    });
+}
+/**
+ * Locks the Order before reading its SellerOrders: of two simultaneous
+ * deliveries, the second one sees the first and completes the Order.
+ */
+function advanceOrder(tx, orderId) {
+    return __awaiter(this, void 0, void 0, function* () {
+        const [order] = yield tx.$queryRaw `SELECT "status" FROM "order" WHERE "id" = ${orderId} FOR UPDATE`;
+        if (!order ||
+            (order.status !== "CONFIRMED" && order.status !== "PARTIALLY_COMPLETED"))
+            return;
+        const undelivered = yield tx.sellerOrder.count({
+            where: { orderId, status: { notIn: ["DELIVERED", "CANCELLED"] } },
+        });
+        const target = undelivered === 0 ? "COMPLETED" : "PARTIALLY_COMPLETED";
+        if (order.status === target)
+            return;
+        yield tx.order.update({
+            where: { id: orderId },
+            data: Object.assign({ status: target }, (target === "COMPLETED" ? { completedAt: new Date() } : {})),
+        });
+        yield tx.orderStatusHistory.create({
+            data: {
+                orderId,
+                fromStatus: order.status,
+                toStatus: target,
+                reason: target === "COMPLETED"
+                    ? "All seller orders delivered"
+                    : "Part of the seller orders delivered",
+            },
+        });
+    });
+}
 class DeliveryRepository {
     constructor(testHooks = {}) {
         this.testHooks = testHooks;
@@ -176,6 +248,10 @@ class DeliveryRepository {
                 });
                 if (updated.count !== 1) {
                     throw new DeliveryConcurrentChangeError();
+                }
+                const advance = sellerOrderAdvances[input.status];
+                if (advance) {
+                    yield advanceSellerOrder(tx, delivery.sellerOrderId, advance);
                 }
                 yield ((_b = (_a = this.testHooks).beforeHistory) === null || _b === void 0 ? void 0 : _b.call(_a));
                 yield tx.deliveryStatusHistory.create({

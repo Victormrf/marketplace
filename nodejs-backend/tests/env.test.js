@@ -30,6 +30,8 @@ const ALL_KINDS = [
   "delivery-queue-admin",
   "delivery-status-updater",
   "provider-reconciliation",
+  "unpaid-order-cancellation",
+  "demo-catalog",
 ];
 
 function productionApi(overrides = {}) {
@@ -283,10 +285,24 @@ test("each process validates only the variables it uses", () => {
     DATABASE_URL,
     DELIVERY_REDIS_URL: REDIS_URL,
     PROVIDER_ALLOW_SIMULATOR_IN_PRODUCTION: "true",
+    DEMO_SELLER_PASSWORD: randomBytes(12).toString("hex"),
   };
 
   for (const kind of ALL_KINDS.filter((name) => name !== "api")) {
     assert.deepEqual(errorsOf(kind, { ...base, ...apiOnly }), [], kind);
+  }
+
+  // Only its own job reads the password of the demonstration stores.
+  for (const kind of ALL_KINDS.filter((name) => name !== "demo-catalog")) {
+    assert.deepEqual(
+      errorsOf(kind, {
+        ...productionApi(),
+        ...base,
+        DEMO_SELLER_PASSWORD: "short",
+      }),
+      [],
+      kind,
+    );
   }
 
   // No queue, discovery or reconciliation variable matters to the API.
@@ -344,13 +360,60 @@ test("queue, discovery and reconciliation settings fail in their own process", (
   );
 });
 
+test("the demonstration password is private and fits bcrypt", () => {
+  const withPassword = (value) => ({
+    DATABASE_URL,
+    DEMO_SELLER_PASSWORD: value,
+  });
+  const published = EXAMPLES.map(
+    (file) => dotenv.parse(readExample(file)).DEMO_SELLER_PASSWORD,
+  ).filter(Boolean);
+  // The password written in the development seed, read from the seed itself.
+  const [, seedPassword] = fs
+    .readFileSync(path.join(BACKEND, "prisma/seed.js"), "utf8")
+    .match(/hashSync\(\s*"([^"]+)"/);
+
+  assert.equal(published.length, 2);
+
+  for (const [value, reason] of [
+    [undefined, /is required$/],
+    ["", /is required$/],
+    [" ".repeat(20), /is required$/],
+    ["x".repeat(11), /at least 12 characters$/],
+    ["x".repeat(73), /at most 72 bytes$/],
+    // 37 characters, but two bytes each.
+    ["é".repeat(37), /at most 72 bytes$/],
+    ...[seedPassword, ...published].map((password) => [
+      password,
+      /published in the repository$/,
+    ]),
+  ]) {
+    assertOneError("demo-catalog", withPassword(value), reason);
+
+    if (value?.trim()) {
+      assert.ok(
+        !errorsOf("demo-catalog", withPassword(value))[0].includes(value),
+      );
+    }
+  }
+
+  for (const value of ["x".repeat(12), "x".repeat(72), "é".repeat(36)]) {
+    assert.deepEqual(errorsOf("demo-catalog", withPassword(value)), []);
+  }
+});
+
 test("the database is required only by the processes that open it", () => {
-  const env = { DELIVERY_REDIS_URL: REDIS_URL };
+  const env = {
+    DELIVERY_REDIS_URL: REDIS_URL,
+    DEMO_SELLER_PASSWORD: randomBytes(12).toString("hex"),
+  };
 
   for (const kind of [
     "delivery-worker",
     "delivery-discovery-worker",
     "delivery-publisher",
+    "unpaid-order-cancellation",
+    "demo-catalog",
   ]) {
     assertOneError(kind, env, /^DATABASE_URL is required$/);
   }
@@ -403,6 +466,11 @@ test("entrypoints map to a process and anything else to none", () => {
     kindOf("jobs/providerReconciliationJob.js"),
     "provider-reconciliation",
   );
+  assert.equal(
+    kindOf("jobs/unpaidOrderCancellationJob.js"),
+    "unpaid-order-cancellation",
+  );
+  assert.equal(kindOf("jobs/demoCatalogJob.js"), "demo-catalog");
   assert.equal(kindOf("config/env.js"), undefined);
   assert.equal(processKind(undefined, []), undefined);
   assert.equal(processKind(__filename, []), undefined);
@@ -416,6 +484,8 @@ test("every entrypoint imports the bootstrap before anything else", () => {
     "jobs/deliveryQueuePublisher.ts",
     "jobs/deliveryStatusUpdater.ts",
     "jobs/providerReconciliationJob.ts",
+    "jobs/unpaidOrderCancellationJob.ts",
+    "jobs/demoCatalogJob.ts",
   ];
 
   for (const file of entrypoints) {
@@ -535,6 +605,7 @@ test("the examples hold no real secret", () => {
       "CLOUDINARY_API_KEY",
       "CLOUDINARY_API_SECRET",
       "METRICS_REMOTE_TOKEN_FILE",
+      "DEMO_SELLER_PASSWORD",
     ]) {
       assert.match(values[name], placeholder, `${file} ${name}`);
     }
@@ -559,7 +630,11 @@ test("the examples hold no real secret", () => {
 
 test("the development and test examples are valid for every process", () => {
   for (const file of [".env.example", ".env.test.example"]) {
-    const values = dotenv.parse(readExample(file));
+    // The published password is refused on purpose; everything else is valid.
+    const values = {
+      ...dotenv.parse(readExample(file)),
+      DEMO_SELLER_PASSWORD: randomBytes(12).toString("hex"),
+    };
 
     for (const kind of ALL_KINDS) {
       assert.deepEqual(
@@ -600,10 +675,15 @@ test("the production example never carries the simulator opt-in", () => {
   );
 
   for (const kind of ALL_KINDS.filter(
-    (name) => !["api", "provider-reconciliation"].includes(name),
+    (name) =>
+      !["api", "provider-reconciliation", "demo-catalog"].includes(name),
   )) {
     assert.deepEqual(errorsOf(kind, values), [], kind);
   }
+
+  assert.deepEqual(errorsOf("demo-catalog", values), [
+    "DEMO_SELLER_PASSWORD is required",
+  ]);
 });
 
 // --- .env file and real processes ---------------------------------------------

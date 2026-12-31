@@ -31,10 +31,9 @@ function reviewInput(body) {
         throw new customErrors_1.ValidationError(`Unsupported review field: ${unknown}`);
     if (!("rating" in data))
         throw new customErrors_1.ValidationError("rating is required");
-    return {
-        rating: data.rating,
-        comment: data.comment,
-    };
+    return Object.assign({ rating: data.rating }, (Object.prototype.hasOwnProperty.call(data, "comment")
+        ? { comment: data.comment }
+        : {}));
 }
 function reviewUpdateInput(body) {
     const data = parseBody(body);

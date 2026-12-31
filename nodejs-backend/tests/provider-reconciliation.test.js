@@ -1,5 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
 
 const {
   DevPaymentProvider,
@@ -779,6 +781,76 @@ test("command arguments select kinds and dry run", () => {
     () => parseReconciliationArguments(["--all"]),
     /Unknown argument/,
   );
+});
+
+/** Runs the real job; the preload replaces its discovery, when given. */
+function runJob(args, failure) {
+  const file = path.resolve(
+    __dirname,
+    "../dist/jobs/providerReconciliationJob.js",
+  );
+  const preload = failure
+    ? `const { PaymentAttemptRepository } = require("./dist/repositories/paymentAttemptRepository.js");
+       PaymentAttemptRepository.prototype.findReconcilable = async () => { ${failure} };`
+    : "";
+  const script = `${preload}
+    process.argv = [process.execPath, ...process.argv.slice(1)];
+    require("node:module").runMain(process.argv[1]);`;
+
+  return spawnSync(process.execPath, ["-e", script, file, ...args], {
+    cwd: path.join(__dirname, ".."),
+    env: {
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      NODE_ENV: "test",
+      LOG_LEVEL: "info",
+      METRICS_ENABLED: "false",
+      // Nothing listens there, and it wins over the developer's .env.
+      DATABASE_URL:
+        "postgresql://user-marker:pass-marker@127.0.0.1:5999/database-marker?connection_limit=1&connect_timeout=2",
+    },
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+}
+
+test("a failed job exits with 1 and logs only a safe code", () => {
+  for (const [failure, code] of [
+    [undefined, "DATABASE_UNAVAILABLE"],
+    [
+      'throw new Error("private-marker at SELECT * FROM payment_attempt");',
+      "UNEXPECTED_RECONCILIATION_ERROR",
+    ],
+  ]) {
+    const { status, stdout, stderr } = runJob([], failure);
+    const lines = stderr.trim().split(/\r?\n/);
+
+    assert.equal(status, 1, stderr);
+    assert.equal(lines.length, 1, stderr);
+
+    const { level, event, context } = JSON.parse(lines[0]);
+
+    assert.deepEqual(
+      { level, event, context },
+      {
+        level: "error",
+        event: "reconciliation.run.failed",
+        context: { code },
+      },
+    );
+    assert.match(stdout, /reconciliation\.run\.started/);
+    assert.doesNotMatch(
+      stdout + stderr,
+      /marker|127\.0\.0\.1|5999|postgres|SELECT|prisma/i,
+    );
+  }
+});
+
+test("a wrong argument still explains itself", () => {
+  const { status, stderr } = runJob(["--all"]);
+
+  assert.equal(status, 1);
+  assert.match(stderr, /Unknown argument --all; use --payments/);
 });
 
 // --- Simulator memory (9.3b) -------------------------------------------------

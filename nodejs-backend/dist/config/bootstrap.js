@@ -46,6 +46,10 @@ function processKind(mainFile, args, root = APPLICATION_ROOT) {
             return "delivery-status-updater";
         case "jobs/providerReconciliationJob":
             return "provider-reconciliation";
+        case "jobs/unpaidOrderCancellationJob":
+            return "unpaid-order-cancellation";
+        case "jobs/demoCatalogJob":
+            return "demo-catalog";
         default:
             return undefined;
     }

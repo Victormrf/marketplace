@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,7 @@ export default function OrderDetailPage() {
   const [order, setOrder] = useState<OrderDetailV2 | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadError, setReloadError] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodV2>("PIX");
   const payments = usePaymentAttempts(
     params.orderId,
@@ -60,6 +61,18 @@ export default function OrderDetailPage() {
       cancelled = true;
     };
   }, [authLoading, params.orderId, user]);
+
+  // Keeps the page mounted, so the payment messages stay on the screen.
+  const reloadOrder = useCallback(async () => {
+    try {
+      setOrder(await getMyOrder(params.orderId));
+      setReloadError(null);
+    } catch {
+      setReloadError(
+        "Não foi possível atualizar o status do pedido. Recarregue a página para consultá-lo.",
+      );
+    }
+  }, [params.orderId]);
 
   if (authLoading) {
     return <main className="p-8" role="status">Carregando sessão…</main>;
@@ -174,7 +187,10 @@ export default function OrderDetailPage() {
           <Button
             type="button"
             variant="outline"
-            onClick={() => void payments.reload()}
+            onClick={() => {
+              payments.reload();
+              void reloadOrder();
+            }}
             disabled={payments.loading}
           >
             {payments.loading ? "Atualizando…" : "Atualizar tentativas"}
@@ -208,7 +224,9 @@ export default function OrderDetailPage() {
             <Button
               type="button"
               onClick={() =>
-                void payments.startAttempt({ method: paymentMethod })
+                void payments
+                  .startAttempt({ method: paymentMethod })
+                  .then(reloadOrder)
               }
               disabled={
                 payments.submitting ||
@@ -240,9 +258,9 @@ export default function OrderDetailPage() {
           )}
         {order.status === "PENDING_PAYMENT" && (
           <p className="text-sm text-muted-foreground">
-            Iniciar uma tentativa não significa que o pedido foi pago. A captura
-            e a confirmação dependem do processamento do backend/provedor; esta
-            tela não simula sucesso.
+            O pedido só é confirmado quando o provedor informa que capturou o
+            pagamento. O provedor desta loja é um simulador: nenhuma cobrança
+            real é feita.
           </p>
         )}
 
@@ -252,6 +270,15 @@ export default function OrderDetailPage() {
             role="alert"
           >
             {payments.error ?? payments.eligibilityError}
+          </p>
+        )}
+
+        {reloadError && (
+          <p
+            className="rounded border border-destructive p-3 text-sm text-destructive"
+            role="alert"
+          >
+            {reloadError}
           </p>
         )}
 
@@ -285,7 +312,9 @@ export default function OrderDetailPage() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => void payments.refreshAttempt(attempt.id)}
+                  onClick={() =>
+                    void payments.refreshAttempt(attempt.id).then(reloadOrder)
+                  }
                 >
                   Consultar status
                 </Button>

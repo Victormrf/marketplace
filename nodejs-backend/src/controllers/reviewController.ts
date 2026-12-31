@@ -33,7 +33,9 @@ function reviewInput(body: unknown): ReviewInput {
   if (!("rating" in data)) throw new ValidationError("rating is required");
   return {
     rating: data.rating as number,
-    comment: data.comment as string | null | undefined,
+    ...(Object.prototype.hasOwnProperty.call(data, "comment")
+      ? { comment: data.comment as string | null }
+      : {}),
   };
 }
 

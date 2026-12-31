@@ -55,14 +55,15 @@ class PaymentProviderCircuitOpenError extends Error {
 exports.PaymentProviderCircuitOpenError = PaymentProviderCircuitOpenError;
 class DevPaymentProvider {
     constructor(options = {}) {
-        var _a, _b, _c, _d, _e;
+        var _a, _b, _c, _d, _e, _f;
         this.sequence = new simulatedScenarios_1.ScenarioSequence((_a = options.scenario) !== null && _a !== void 0 ? _a : "success", {
             recordCalls: options.recordCalls,
         });
         this.latencyMs = (_b = options.latencyMs) !== null && _b !== void 0 ? _b : simulatedScenarios_1.DEFAULT_SIMULATED_LATENCY_MS;
         this.hangMs = (_c = options.hangMs) !== null && _c !== void 0 ? _c : simulatedScenarios_1.DEFAULT_SIMULATED_HANG_MS;
         this.wait = (_d = options.wait) !== null && _d !== void 0 ? _d : simulatedScenarios_1.realWait;
-        this.ledger = (_e = options.ledger) !== null && _e !== void 0 ? _e : new simulatedScenarios_1.ProcessingLedger();
+        this.captureStatus = (_e = options.captureStatus) !== null && _e !== void 0 ? _e : "pending";
+        this.ledger = (_f = options.ledger) !== null && _f !== void 0 ? _f : new simulatedScenarios_1.ProcessingLedger();
     }
     /** Effective processings recorded for one paymentAttemptId: 0 or 1. */
     processedCount(paymentAttemptId) {
@@ -99,6 +100,7 @@ class DevPaymentProvider {
             return {
                 provider: "DEV_SIMULATOR",
                 providerReference: this.process(input),
+                captureStatus: this.captureStatus,
             };
         });
     }

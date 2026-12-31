@@ -76,9 +76,19 @@ export type PaymentProviderAttemptInput = {
   amountInCents: number;
 };
 
+/**
+ * What the provider answered about the money:
+ * - `captured`: the charge is complete, so the order can be confirmed now.
+ * - `pending`: the charge was only accepted. A real gateway that confirms
+ *   asynchronously, such as by webhook, must answer `pending`; the capture is
+ *   then applied later, when that confirmation arrives.
+ */
+export type PaymentProviderCaptureStatus = "captured" | "pending";
+
 export type PaymentProviderAttemptResult = {
   provider: string;
   providerReference: string;
+  captureStatus: PaymentProviderCaptureStatus;
 };
 
 /**
@@ -103,6 +113,8 @@ export interface PaymentProvider {
 
 export type DevPaymentProviderOptions = SimulatedProviderTiming & {
   scenario?: ScenarioPlan<PaymentProviderScenario>;
+  /** What a processed attempt answers. Default: `pending`. */
+  captureStatus?: PaymentProviderCaptureStatus;
 };
 
 export class DevPaymentProvider implements PaymentProvider {
@@ -110,6 +122,7 @@ export class DevPaymentProvider implements PaymentProvider {
   private readonly latencyMs: number;
   private readonly hangMs: number;
   private readonly wait: SimulatedWait;
+  private readonly captureStatus: PaymentProviderCaptureStatus;
   readonly ledger: ProcessingLedger;
 
   constructor(options: DevPaymentProviderOptions = {}) {
@@ -119,6 +132,7 @@ export class DevPaymentProvider implements PaymentProvider {
     this.latencyMs = options.latencyMs ?? DEFAULT_SIMULATED_LATENCY_MS;
     this.hangMs = options.hangMs ?? DEFAULT_SIMULATED_HANG_MS;
     this.wait = options.wait ?? realWait;
+    this.captureStatus = options.captureStatus ?? "pending";
     this.ledger = options.ledger ?? new ProcessingLedger();
   }
 
@@ -173,6 +187,7 @@ export class DevPaymentProvider implements PaymentProvider {
     return {
       provider: "DEV_SIMULATOR",
       providerReference: this.process(input),
+      captureStatus: this.captureStatus,
     };
   }
 

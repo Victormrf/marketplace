@@ -6,6 +6,17 @@ const {
   DeliveryRepository,
 } = require("../dist/repositories/deliveryRepository.js");
 const { DeliveryService } = require("../dist/services/deliveryService.js");
+const { OrderService } = require("../dist/services/orderService.js");
+const {
+  deliveryProcessor,
+  DELIVERY_JOB,
+} = require("../dist/jobs/deliveryQueue.js");
+const {
+  discoverDeliveryProgressionJobs,
+} = require("../dist/jobs/deliveryProgression.js");
+const {
+  updateDeliveryStatuses,
+} = require("../dist/jobs/deliveryStatusUpdater.js");
 const {
   ConflictError,
   ForbiddenError,
@@ -91,8 +102,23 @@ async function cleanDeliveries() {
   });
 }
 
+/** Deliveries now write these rows too, and they hold the orders by FK. */
+async function cleanOrderHistories() {
+  await prisma.sellerOrderStatusHistory.deleteMany({
+    where: { sellerOrder: { orderId: ids.order } },
+  });
+  await prisma.orderStatusHistory.deleteMany({
+    where: { orderId: ids.order },
+  });
+}
+
 async function resetSellerOrders() {
   await cleanDeliveries();
+  await cleanOrderHistories();
+  await prisma.order.updateMany({
+    where: { id: ids.order },
+    data: { status: "CONFIRMED", completedAt: null },
+  });
   await prisma.sellerOrder.updateMany({
     where: { id: { in: [ids.sellerOrder, ids.otherSellerOrder] } },
     data: {
@@ -228,6 +254,7 @@ async function createBaseFixtures() {
 before(async () => {
   await cleanDeliveries().catch(() => undefined);
   await cleanBatchFixtures().catch(() => undefined);
+  await cleanOrderHistories().catch(() => undefined);
   await prisma.sellerOrder
     .deleteMany({
       where: { id: { in: [ids.sellerOrder, ids.otherSellerOrder] } },
@@ -261,6 +288,7 @@ before(async () => {
 
 after(async () => {
   await cleanDeliveries();
+  await cleanOrderHistories();
   await prisma.sellerOrder.deleteMany({
     where: { id: { in: [ids.sellerOrder, ids.otherSellerOrder] } },
   });
@@ -591,9 +619,9 @@ test("job uses the latest status history instead of updatedAt", async () => {
   });
 
   await updateDeliveryHistory(recent.id, new Date());
-  const { updateDeliveryStatuses } = require(
-    "../dist/jobs/deliveryStatusUpdater.js",
-  );
+  const {
+    updateDeliveryStatuses,
+  } = require("../dist/jobs/deliveryStatusUpdater.js");
   await updateDeliveryStatuses();
 
   assert.equal(
@@ -615,9 +643,9 @@ test("recent tracking does not reset an eligible status clock", async () => {
     trackingCode: "RECENT-TRACKING",
   });
 
-  const { updateDeliveryStatuses } = require(
-    "../dist/jobs/deliveryStatusUpdater.js",
-  );
+  const {
+    updateDeliveryStatuses,
+  } = require("../dist/jobs/deliveryStatusUpdater.js");
   await updateDeliveryStatuses();
 
   assert.equal(
@@ -651,9 +679,9 @@ test("job skips deliveries without a consistent latest history", async () => {
     },
   });
 
-  const { updateDeliveryStatuses } = require(
-    "../dist/jobs/deliveryStatusUpdater.js",
-  );
+  const {
+    updateDeliveryStatuses,
+  } = require("../dist/jobs/deliveryStatusUpdater.js");
   await updateDeliveryStatuses();
 
   const skipped = await prisma.delivery.findMany({
@@ -754,4 +782,362 @@ test("job walks all eligible deliveries with a stable keyset cursor", async () =
     }),
     0,
   );
+});
+
+// --- 11.2B: the delivery moves the SellerOrder and the Order -----------------
+
+const DELIVERY_STEPS = [
+  "PROCESSING",
+  "SHIPPED",
+  "COLLECTED",
+  "ARRIVED_AT_CENTER",
+  "DELIVERED",
+];
+
+async function advanceTo(delivery, target, user = users.seller) {
+  const service = new DeliveryService();
+
+  for (const status of DELIVERY_STEPS.slice(
+    0,
+    DELIVERY_STEPS.indexOf(target) + 1,
+  )) {
+    await service.transition(user, delivery.id, { status });
+  }
+}
+
+/** Status, completion and history of the order and of one SellerOrder. */
+async function fulfillment(sellerOrderId = ids.sellerOrder) {
+  const transition = { fromStatus: true, toStatus: true, reason: true };
+  const sellerOrder = await prisma.sellerOrder.findUniqueOrThrow({
+    where: { id: sellerOrderId },
+    include: {
+      statusHistory: { select: transition, orderBy: { createdAt: "asc" } },
+    },
+  });
+  const order = await prisma.order.findUniqueOrThrow({
+    where: { id: ids.order },
+    include: {
+      statusHistory: { select: transition, orderBy: { createdAt: "asc" } },
+    },
+  });
+
+  return {
+    sellerOrder: sellerOrder.status,
+    sellerOrderCompleted: sellerOrder.completedAt !== null,
+    sellerOrderHistory: sellerOrder.statusHistory.map(
+      (row) => `${row.fromStatus}>${row.toStatus}: ${row.reason}`,
+    ),
+    order: order.status,
+    orderCompleted: order.completedAt !== null,
+    orderHistory: order.statusHistory.map(
+      (row) => `${row.fromStatus}>${row.toStatus}: ${row.reason}`,
+    ),
+  };
+}
+
+const SHIPPED_STATE = {
+  sellerOrder: "SHIPPED",
+  sellerOrderCompleted: false,
+  sellerOrderHistory: ["PROCESSING>SHIPPED: Delivery shipped"],
+  order: "CONFIRMED",
+  orderCompleted: false,
+  orderHistory: [],
+};
+const DELIVERED_STATE = {
+  sellerOrder: "DELIVERED",
+  sellerOrderCompleted: true,
+  sellerOrderHistory: [
+    "PROCESSING>SHIPPED: Delivery shipped",
+    "SHIPPED>DELIVERED: Delivery completed",
+  ],
+  order: "PARTIALLY_COMPLETED",
+  orderCompleted: false,
+  orderHistory: [
+    "CONFIRMED>PARTIALLY_COMPLETED: Part of the seller orders delivered",
+  ],
+};
+
+async function processingSellerOrder(sellerOrderId = ids.sellerOrder) {
+  await prisma.sellerOrder.update({
+    where: { id: sellerOrderId },
+    data: { status: "PROCESSING" },
+  });
+}
+
+async function sellerRoute() {
+  const server = app.listen(0);
+
+  await new Promise((resolve) => server.once("listening", resolve));
+
+  const token = jwt.sign({ sub: ids.sellerUser }, process.env.JWT_SECRET);
+
+  return {
+    close: () => new Promise((resolve) => server.close(resolve)),
+    async advance(delivery, status) {
+      const response = await fetch(
+        `http://127.0.0.1:${server.address().port}/deliveries/${delivery.id}/status`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ status }),
+        },
+      );
+
+      assert.equal(response.status, 200, await response.text());
+    },
+  };
+}
+
+/** Moves the whole history two days back, keeping its order. */
+async function makeEligible(deliveryId) {
+  const rows = await prisma.deliveryStatusHistory.findMany({
+    where: { deliveryId },
+  });
+
+  for (const row of rows) {
+    await prisma.deliveryStatusHistory.update({
+      where: { id: row.id },
+      data: { changedAt: new Date(row.changedAt.getTime() - 48 * 3_600_000) },
+    });
+  }
+}
+
+/** The payloads the publisher would send for this delivery, processed as a worker does. */
+async function advanceThroughWorker(delivery) {
+  const processor = deliveryProcessor(undefined, {
+    debug() {},
+    info() {},
+    warn() {},
+    error() {},
+  });
+
+  await makeEligible(delivery.id);
+
+  for await (const job of discoverDeliveryProgressionJobs()) {
+    if (job.deliveryId === delivery.id) {
+      const execution = {
+        id: "test",
+        name: DELIVERY_JOB,
+        data: job,
+        attemptsMade: 0,
+      };
+
+      assert.equal((await processor(execution)).outcome, "applied");
+      // A redelivered job finds the transition already made.
+      assert.equal((await processor(execution)).outcome, "ignored");
+    }
+  }
+}
+
+const ADVANCERS = {
+  "the seller route": async (delivery, status, route) =>
+    route.advance(delivery, status),
+  "the direct job": async (delivery) => {
+    await makeEligible(delivery.id);
+    await updateDeliveryStatuses();
+    // Nothing is eligible right after a transition: no repeated history.
+    await updateDeliveryStatuses();
+  },
+  "the worker processing": advanceThroughWorker,
+};
+
+for (const [label, advance] of Object.entries(ADVANCERS)) {
+  test(`SHIPPED and DELIVERED reach the SellerOrder and the Order through ${label}`, async () => {
+    await resetSellerOrders();
+    await processingSellerOrder();
+
+    const delivery = await createDelivery();
+    const route = await sellerRoute();
+
+    try {
+      for (const status of DELIVERY_STEPS) {
+        await advance(delivery, status, route);
+
+        const stored = await prisma.delivery.findUniqueOrThrow({
+          where: { id: delivery.id },
+        });
+
+        assert.equal(stored.status, status);
+
+        if (status === "PROCESSING") {
+          assert.equal((await fulfillment()).sellerOrder, "PROCESSING");
+        } else if (status === "DELIVERED") {
+          assert.deepEqual(await fulfillment(), DELIVERED_STATE);
+        } else {
+          assert.deepEqual(await fulfillment(), SHIPPED_STATE);
+        }
+      }
+    } finally {
+      await route.close();
+    }
+  });
+}
+
+test("the second store still confirms and processes, then completes the order", async () => {
+  await resetSellerOrders();
+  await prisma.sellerOrder.update({
+    where: { id: ids.otherSellerOrder },
+    data: { status: "PENDING" },
+  });
+  await advanceTo(await createDelivery(), "DELIVERED");
+  assert.equal((await fulfillment()).order, "PARTIALLY_COMPLETED");
+
+  const orders = new OrderService();
+
+  for (const status of ["CONFIRMED", "PROCESSING"]) {
+    const updated = await orders.transitionSellerOrder(
+      users.otherSeller,
+      ids.otherSellerOrder,
+      { status },
+    );
+
+    assert.equal(updated.status, status);
+  }
+
+  await advanceTo(
+    await createDelivery(users.otherSeller, ids.otherSellerOrder),
+    "DELIVERED",
+    users.otherSeller,
+  );
+
+  const state = await fulfillment(ids.otherSellerOrder);
+
+  assert.equal(state.sellerOrder, "DELIVERED");
+  assert.equal(state.order, "COMPLETED");
+  assert.equal(state.orderCompleted, true);
+  assert.deepEqual(state.orderHistory, [
+    "CONFIRMED>PARTIALLY_COMPLETED: Part of the seller orders delivered",
+    "PARTIALLY_COMPLETED>COMPLETED: All seller orders delivered",
+  ]);
+});
+
+test("two simultaneous deliveries of one order complete it without deadlock", async () => {
+  for (let round = 0; round < 5; round += 1) {
+    await resetSellerOrders();
+
+    const first = await createDelivery();
+    const second = await createDelivery(
+      users.otherSeller,
+      ids.otherSellerOrder,
+    );
+
+    await advanceTo(first, "ARRIVED_AT_CENTER");
+    await advanceTo(second, "ARRIVED_AT_CENTER", users.otherSeller);
+
+    const service = new DeliveryService();
+
+    await Promise.all([
+      service.transition(users.seller, first.id, { status: "DELIVERED" }),
+      service.transition(users.otherSeller, second.id, {
+        status: "DELIVERED",
+      }),
+    ]);
+
+    const state = await fulfillment();
+
+    assert.equal(state.order, "COMPLETED");
+    assert.equal(state.orderCompleted, true);
+    assert.deepEqual(state.orderHistory, [
+      "CONFIRMED>PARTIALLY_COMPLETED: Part of the seller orders delivered",
+      "PARTIALLY_COMPLETED>COMPLETED: All seller orders delivered",
+    ]);
+  }
+});
+
+test("a history failure undoes the delivery, the SellerOrder and the Order", async () => {
+  await resetSellerOrders();
+
+  const delivery = await createDelivery();
+
+  await advanceTo(delivery, "ARRIVED_AT_CENTER");
+
+  const before = await fulfillment();
+  const failing = new DeliveryService(
+    new DeliveryRepository({
+      // Runs after the SellerOrder and the Order were written.
+      beforeHistory: () => {
+        throw new Error("history failure");
+      },
+    }),
+  );
+
+  await assert.rejects(
+    () =>
+      failing.transition(users.seller, delivery.id, { status: "DELIVERED" }),
+    /history failure/,
+  );
+
+  const stored = await prisma.delivery.findUniqueOrThrow({
+    where: { id: delivery.id },
+  });
+
+  assert.equal(stored.status, "ARRIVED_AT_CENTER");
+  assert.equal(stored.deliveredAt, null);
+  assert.deepEqual(await fulfillment(), before);
+  assert.equal(before.sellerOrder, "SHIPPED");
+});
+
+test("a cancelled SellerOrder does not stop the order from completing", async () => {
+  await resetSellerOrders();
+  await prisma.sellerOrder.update({
+    where: { id: ids.otherSellerOrder },
+    data: { status: "CANCELLED" },
+  });
+  await advanceTo(await createDelivery(), "DELIVERED");
+
+  const state = await fulfillment();
+
+  assert.equal(state.order, "COMPLETED");
+  assert.deepEqual(state.orderHistory, [
+    "CONFIRMED>COMPLETED: All seller orders delivered",
+  ]);
+});
+
+test("a delivery advances alone when its SellerOrder or Order is in another state", async () => {
+  await resetSellerOrders();
+
+  const cancelled = await createDelivery();
+
+  await prisma.sellerOrder.update({
+    where: { id: ids.sellerOrder },
+    data: { status: "CANCELLED" },
+  });
+  await advanceTo(cancelled, "DELIVERED");
+
+  const untouched = await fulfillment();
+
+  assert.equal(untouched.sellerOrder, "CANCELLED");
+  assert.deepEqual(untouched.sellerOrderHistory, []);
+  assert.equal(untouched.order, "CONFIRMED");
+  assert.deepEqual(untouched.orderHistory, []);
+
+  await resetSellerOrders();
+  await prisma.order.update({
+    where: { id: ids.order },
+    data: { status: "CANCELLED" },
+  });
+  await advanceTo(await createDelivery(), "DELIVERED");
+
+  const closed = await fulfillment();
+
+  assert.equal(closed.sellerOrder, "DELIVERED");
+  assert.equal(closed.order, "CANCELLED");
+  assert.deepEqual(closed.orderHistory, []);
+
+  // FAILED and RETURNED are not taken to the SellerOrder.
+  await resetSellerOrders();
+
+  const failed = await createDelivery();
+
+  await advanceTo(failed, "SHIPPED");
+  await new DeliveryService().transition(users.seller, failed.id, {
+    status: "FAILED",
+  });
+  await new DeliveryService().transition(users.seller, failed.id, {
+    status: "RETURNED",
+  });
+  assert.equal((await fulfillment()).sellerOrder, "SHIPPED");
 });

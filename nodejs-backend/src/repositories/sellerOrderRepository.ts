@@ -1,4 +1,4 @@
-import type { Prisma, SellerOrderStatus } from "@prisma/client";
+import type { OrderStatus, Prisma, SellerOrderStatus } from "@prisma/client";
 import prisma from "../config/db";
 import type { SellerOrderReadFilters } from "../types/order";
 
@@ -65,6 +65,9 @@ export type SellerOrderPublicDetailRecord = Omit<
   SellerOrderDetailRecord,
   "order"
 >;
+
+/** One store may still be working after another one has delivered. */
+const openOrderStatuses: OrderStatus[] = ["CONFIRMED", "PARTIALLY_COMPLETED"];
 
 function whereFor(
   sellerId: string,
@@ -138,14 +141,14 @@ export class SellerOrderRepository {
         select: { status: true, order: { select: { status: true } } },
       });
       if (!current || current.status !== fromStatus) return null;
-      if (current.order.status !== "CONFIRMED") return null;
+      if (!openOrderStatuses.includes(current.order.status)) return null;
       await this.testHooks.beforeSellerStatusUpdate?.();
       const updated = await tx.sellerOrder.updateMany({
         where: {
           id: sellerOrderId,
           ...(sellerId ? { sellerId } : {}),
           status: fromStatus,
-          order: { status: "CONFIRMED" },
+          order: { status: { in: openOrderStatuses } },
         },
         data: {
           status: toStatus,

@@ -10,6 +10,7 @@ const customErrors_1 = require("../utils/customErrors");
 const cors_1 = require("./cors");
 const databasePool_1 = require("./databasePool");
 const deliveryQueueConfig_1 = require("./deliveryQueueConfig");
+const demoSellerPassword_1 = require("./demoSellerPassword");
 const frontendProxy_1 = require("./frontendProxy");
 const instance_1 = require("./instance");
 const productDetailCacheConfig_1 = require("./productDetailCacheConfig");
@@ -211,6 +212,10 @@ const RECONCILIATION_CHECK = {
     ],
     run: reconciliationConfig_1.reconciliationConfig,
 };
+const DEMO_PASSWORD_CHECK = {
+    variables: ["DEMO_SELLER_PASSWORD"],
+    run: demoSellerPassword_1.demoSellerPassword,
+};
 const PROFILES = {
     api: {
         checks: [...API_CHECKS, ...PROVIDER_CHECKS],
@@ -249,6 +254,16 @@ const PROFILES = {
         checks: [RECONCILIATION_CHECK, ...PROVIDER_CHECKS],
         opensDatabase: true,
         usesProviders: true,
+    },
+    "unpaid-order-cancellation": {
+        checks: [],
+        opensDatabase: true,
+        alwaysNeedsDatabaseUrl: true,
+    },
+    "demo-catalog": {
+        checks: [DEMO_PASSWORD_CHECK],
+        opensDatabase: true,
+        alwaysNeedsDatabaseUrl: true,
     },
 };
 /** NODE_ENV alone does not tell which variable to fix. */

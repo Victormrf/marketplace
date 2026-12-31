@@ -16,8 +16,8 @@ const sellerRepository_1 = require("../repositories/sellerRepository");
 const orderRepository_1 = require("../repositories/orderRepository");
 const sellerOrderRepository_1 = require("../repositories/sellerOrderRepository");
 const customErrors_1 = require("../utils/customErrors");
-// Only payment may confirm an order in this stage. Aggregate completion and cancellation
-// require reservation/payment coordination and remain disabled until their later stages.
+// Orders change status outside this service: the captured payment confirms, the
+// deliveries complete, and the unpaid order job cancels after the deadline.
 const internalOrderTransitions = {
     PENDING_PAYMENT: [client_1.OrderStatus.CONFIRMED],
     CONFIRMED: [],
